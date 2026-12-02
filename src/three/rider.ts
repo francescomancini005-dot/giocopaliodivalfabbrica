@@ -750,7 +750,7 @@ export class Rider {
   }
 
   private buildLances(): void {
-    const steel = new THREE.MeshStandardMaterial({ color: 0xd9dde2, metalness: 0.9, roughness: 0.3 });
+    const steel = new THREE.MeshStandardMaterial({ color: 0xd9dde2, metalness: 0.95, roughness: 0.18, envMapIntensity: 1.4 });
     // lancia degli anelli: asta di ferro scuro, sottile, punta d'acciaio
     {
       const { front, back } = LANCE.ferro;

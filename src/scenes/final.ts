@@ -706,6 +706,7 @@ export class FinalScene implements Scene {
       if (this.impactT >= 0 && this.impactT < IMPACT_DUR) this.impactT += dt;
       const gdt = (this.aim ? dt * (this.aim.reach && !this.aim.resolved ? SLOWMO_REACH : SLOWMO) : dt) * impactScale(this.impactT);
       this.game.world.fxScale = gdt / Math.max(1e-4, dt);
+      this.game.world.speedFx = this.phase === 'run' && !this.aim ? Math.max(0, Math.min(1, (this.v - 11) / 3)) : 0;
       this.lastGdt = gdt;
       this.t += gdt;
       this.movePlayer(gdt, this.phase === 'run' && !this.aim && this.holdT === 0);

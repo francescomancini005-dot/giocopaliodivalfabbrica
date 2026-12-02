@@ -144,7 +144,41 @@ export function pbr(name: PbrName, repeat: number, opts: { color?: THREE.ColorRe
   });
   const n = opts.normal ?? 1;
   m.normalScale.set(n, n);
+  // prato e sabbia: macchie più chiare e più scure su grande scala, così la ripetizione della texture non si nota
+  if (name === 'grass') addMacroVariation(m, 0.025, 0.2, [1.0, 1.04, 0.9]);
+  if (name === 'sand') addMacroVariation(m, 0.06, 0.1, [1.0, 0.97, 0.93]);
   return m;
+}
+
+/**
+ * Variazione di colore su grande scala (rumore calcolato dalla posizione nel mondo): toglie l'effetto
+ * "piastrella ripetuta" a prato e sabbia. freq in 1/metri, amp = quanto scurisce/schiarisce, tint = colore delle chiazze.
+ */
+function addMacroVariation(m: THREE.MeshStandardMaterial, freq: number, amp: number, tint: [number, number, number]): void {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uMacro = { value: new THREE.Vector3(freq, amp, 0) };
+    sh.uniforms.uMacroTint = { value: new THREE.Vector3(...tint) };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMacroW;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvMacroW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vMacroW; uniform vec3 uMacro; uniform vec3 uMacroTint;
+        float mHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float mNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(mHash(i), mHash(i + vec2(1, 0)), f.x), mix(mHash(i + vec2(0, 1)), mHash(i + vec2(1, 1)), f.x), f.y); }`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        { vec2 q = vMacroW.xz * uMacro.x;
+          float nz = mNoise(q) * 0.6 + mNoise(q * 2.7 + 13.0) * 0.4;
+          diffuseColor.rgb *= mix(vec3(1.0), uMacroTint, nz) * (1.0 + (nz - 0.5) * 2.0 * uMacro.y); }`,
+      );
+  };
+  m.customProgramCacheKey = () => `macro-${freq}-${amp}`;
 }
 
 // ------------------------------------------------------------------ ora del Palio
@@ -186,53 +220,115 @@ export function applySky(renderer: THREE.WebGLRenderer, scene: THREE.Scene, hdr:
 
 // ------------------------------------------------------------------ post-produzione
 
-/** Vignettatura leggera e un tocco di calore/contrasto ("pomeriggio di settembre"). */
+/**
+ * Correzione colore "da film" (pomeriggio di settembre): curva a S morbida, luci calde e ombre appena
+ * più fredde, un filo di saturazione in più, vignettatura e una grana finissima che toglie l'effetto plastica.
+ */
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, vignette: { value: 0.32 }, warmth: { value: 0.035 }, contrast: { value: 1.06 } },
+  uniforms: {
+    tDiffuse: { value: null },
+    vignette: { value: 0.34 },
+    warmth: { value: 0.03 },
+    contrast: { value: 1.07 },
+    saturation: { value: 1.1 },
+    grain: { value: 0.018 },
+    time: { value: 0 },
+  },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float vignette; uniform float warmth; uniform float contrast; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform float vignette; uniform float warmth; uniform float contrast;
+    uniform float saturation; uniform float grain; uniform float time; varying vec2 vUv;
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + time) * 43758.5453); }
     void main(){
       vec4 c = texture2D(tDiffuse, vUv);
-      c.rgb = (c.rgb - 0.5) * contrast + 0.5;
-      c.r += warmth; c.b -= warmth * 0.8;
+      // curva a S morbida attorno al grigio medio
+      vec3 x = clamp(c.rgb, 0.0, 1.0);
+      vec3 s = x * x * (3.0 - 2.0 * x);
+      c.rgb = mix(x, s, contrast - 1.0) * 1.0;
+      c.rgb = (c.rgb - 0.5) * (1.0 + (contrast - 1.0) * 0.5) + 0.5;
+      // saturazione
+      float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+      c.rgb = mix(vec3(l), c.rgb, saturation);
+      // toni divisi: luci calde, ombre leggermente fredde
+      c.rgb += vec3(warmth, warmth * 0.35, -warmth * 0.8) * smoothstep(0.35, 0.95, l);
+      c.rgb += vec3(-0.012, 0.0, 0.022) * (1.0 - smoothstep(0.0, 0.4, l));
+      // vignettatura
       float d = distance(vUv, vec2(0.5));
       c.rgb *= 1.0 - vignette * smoothstep(0.35, 0.85, d);
+      // grana
+      c.rgb += (hash(vUv * 1000.0) - 0.5) * grain;
       gl_FragColor = c;
     }`,
 };
+
+/** Scia di velocità: sfocatura radiale verso il centro, più forte ai bordi (solo a galoppo pieno). */
+const SpeedShader = {
+  uniforms: { tDiffuse: { value: null }, amount: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float amount; varying vec2 vUv;
+    void main(){
+      vec2 dir = vUv - vec2(0.5, 0.45);
+      float edge = smoothstep(0.12, 0.6, length(dir));
+      vec4 acc = vec4(0.0);
+      for (int i = 0; i < 6; i++) {
+        float k = float(i) / 5.0;
+        acc += texture2D(tDiffuse, vUv - dir * k * amount * edge);
+      }
+      gl_FragColor = acc / 6.0;
+    }`,
+};
+
+export interface PostFXOptions {
+  ssao: boolean; // ombre di contatto (le più pesanti)
+  bloom: number; // forza del bagliore
+  speed: boolean; // scia di velocità
+}
 
 export class PostFX {
   readonly composer: EffectComposer;
   private readonly ao: SSAOPass | null = null;
   private readonly bokeh: BokehPass;
   private readonly fxaa: ShaderPass;
+  private readonly grade: ShaderPass;
+  private readonly speedPass: ShaderPass | null = null;
   private focus: number | null = null;
+  private speed = 0;
 
-  /** ssao = ombre di contatto (pesanti: solo con grafica Ultra). */
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, w: number, h: number, ssao: boolean) {
+  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, w: number, h: number, opts: PostFXOptions) {
     const c = new EffectComposer(renderer);
     c.addPass(new RenderPass(scene, camera));
     // ombre nei punti di contatto (tribune, staccionate, cavallo sulla sabbia)
-    if (ssao) {
+    if (opts.ssao) {
       this.ao = new SSAOPass(scene, camera, w, h);
       this.ao.kernelRadius = 0.6;
       this.ao.minDistance = 0.0004;
       this.ao.maxDistance = 0.02;
       c.addPass(this.ao);
     }
-    // bagliore leggero solo sulle parti molto luminose (cielo, metallo)
-    c.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), 0.12, 0.4, 0.97));
+    // bagliore solo sulle parti molto luminose (cielo, metallo, sabbia al sole)
+    c.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), opts.bloom, 0.45, 0.92));
     // sfocatura dello sfondo: solo nel rallentatore al bersaglio
     this.bokeh = new BokehPass(scene, camera, { focus: 10, aperture: 0.0025, maxblur: 0.004 });
     this.bokeh.enabled = false;
     c.addPass(this.bokeh);
     c.addPass(new OutputPass());
-    c.addPass(new ShaderPass(GradeShader));
+    if (opts.speed) {
+      this.speedPass = new ShaderPass(SpeedShader);
+      this.speedPass.enabled = false;
+      c.addPass(this.speedPass);
+    }
+    this.grade = new ShaderPass(GradeShader);
+    c.addPass(this.grade);
     this.fxaa = new ShaderPass(FXAAShader);
     c.addPass(this.fxaa);
     this.composer = c;
     this.setSize(w, h, renderer.getPixelRatio());
+  }
+
+  /** Intensità della scia di velocità (0 = nessuna). */
+  setSpeed(k: number): void {
+    this.speed = k;
   }
 
   setSize(w: number, h: number, pixelRatio: number): void {
@@ -253,6 +349,10 @@ export class PostFX {
     this.setFocus(10);
     this.render();
     this.setFocus(null);
+    this.setSpeed(1);
+    this.render();
+    this.setSpeed(0);
+    this.setFocus(null);
     this.render();
   }
 
@@ -262,6 +362,11 @@ export class PostFX {
 
   render(): void {
     this.bokeh.enabled = this.focus !== null;
+    if (this.speedPass) {
+      this.speedPass.enabled = this.speed > 0.01 && this.focus === null;
+      (this.speedPass.uniforms as Record<string, THREE.IUniform>)['amount'].value = this.speed * 0.035;
+    }
+    (this.grade.uniforms as Record<string, THREE.IUniform>)['time'].value = (performance.now() % 10000) / 1000;
     if (this.focus !== null) (this.bokeh.uniforms as Record<string, THREE.IUniform>)['focus'].value = this.focus;
     this.composer.render();
   }

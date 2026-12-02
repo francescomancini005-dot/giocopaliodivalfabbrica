@@ -89,6 +89,22 @@ function gableRoof(w: number, d: number, h: number): THREE.BufferGeometry {
   return g;
 }
 
+/** Chioma irregolare: una sfera con la superficie mossa (non più un poliedro liscio). */
+function lumpy(detail: number): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(1, detail);
+  const p = g.getAttribute('position') as THREE.BufferAttribute;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    // stesso spostamento per lo stesso punto (le facce restano attaccate)
+    const n = Math.sin(v.x * 5.1 + v.y * 3.7) * Math.cos(v.z * 4.3 - v.y * 2.9);
+    v.multiplyScalar(1 + n * 0.14);
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 export function buildBackdrop(scene: THREE.Scene): void {
   const rnd = seeded(77);
 
@@ -127,12 +143,21 @@ export function buildBackdrop(scene: THREE.Scene): void {
   const q = new THREE.Quaternion();
   const v = new THREE.Vector3();
   const sc = new THREE.Vector3();
-  const place = (mesh: THREE.InstancedMesh, list: [number, number, number, number, number][]) => {
+  const leaf = new THREE.Color();
+  /** vary = quanto cambia il verde da un albero all'altro (0 = tutti uguali). */
+  const place = (mesh: THREE.InstancedMesh, list: [number, number, number, number, number][], vary = 0) => {
     list.forEach(([x, y, z, sxz, sy], i) => {
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.28);
       m.compose(v.set(x, y, z), q, sc.set(sxz, sy, sxz));
       mesh.setMatrixAt(i, m);
+      if (vary > 0) {
+        // più chiaro o più scuro, e un filo più giallo o più blu
+        const k = 1 + (rnd() - 0.5) * vary;
+        const w = (rnd() - 0.5) * vary * 0.5;
+        mesh.setColorAt(i, leaf.setRGB(k * (1 + w), k, k * (1 - w)));
+      }
     });
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.count = list.length;
     scene.add(mesh);
   };
@@ -149,7 +174,7 @@ export function buildBackdrop(scene: THREE.Scene): void {
   }
   const cypGeo = new THREE.ConeGeometry(1, 1, 8);
   cypGeo.translate(0, 0.5, 0);
-  place(new THREE.InstancedMesh(cypGeo, new THREE.MeshLambertMaterial({ color: 0x2c4422 }), cypresses.length), cypresses);
+  place(new THREE.InstancedMesh(cypGeo, new THREE.MeshLambertMaterial({ color: 0x2c4422 }), cypresses.length), cypresses, 0.35);
   // querce: chiome tondeggianti a gruppi
   const oaks: [number, number, number, number, number][] = [];
   for (let i = 0; i < 260; i++) {
@@ -161,7 +186,7 @@ export function buildBackdrop(scene: THREE.Scene): void {
     const s = 3.5 + rnd() * 3;
     oaks.push([x, ground(x, z) + s * 0.9, z, s, s * 0.85]);
   }
-  place(new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ color: 0x3e6430 }), oaks.length), oaks);
+  place(new THREE.InstancedMesh(lumpy(2), new THREE.MeshLambertMaterial({ color: 0x3e6430 }), oaks.length), oaks, 0.5);
   const trunkGeo = new THREE.CylinderGeometry(0.25, 0.35, 1, 5);
   trunkGeo.translate(0, 0.5, 0);
   place(
@@ -183,7 +208,7 @@ export function buildBackdrop(scene: THREE.Scene): void {
       }
     }
   }
-  place(new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ color: 0x7f8e62 }), olives.length), olives);
+  place(new THREE.InstancedMesh(lumpy(1), new THREE.MeshLambertMaterial({ color: 0x7f8e62 }), olives.length), olives, 0.3);
 
   // ---------------------------------------------------------------- il paese di Valfabbrica
   const wallTints = [0xf1e2c4, 0xe9cfa6, 0xdfb68f, 0xf3ead6, 0xd8c09a, 0xcdb48c].map((c) => new THREE.Color(c));

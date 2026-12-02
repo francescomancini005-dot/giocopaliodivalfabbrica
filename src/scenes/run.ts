@@ -354,6 +354,8 @@ export class RunScene implements Scene {
       return;
     }
 
+    // scia di velocità solo a galoppo pieno, mai mentre si mira
+    this.game.world.speedFx = this.phase === 'run' ? Math.max(0, Math.min(1, (this.v - 11.5) / 3)) : 0;
     if (this.phase === 'run') {
       this.game.world.fxScale = 1;
       this.advance(dt, true);

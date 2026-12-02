@@ -278,7 +278,7 @@ export function buildHorseTack(
     wall.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     wall.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(n * 4).fill(0.5), 2));
     wall.setIndex(idx);
-    skin(wall, new THREE.MeshStandardMaterial({ color: 0x4a2f1e, roughness: 0.7, side: THREE.DoubleSide }));
+    skin(wall, new THREE.MeshStandardMaterial({ color: 0x4a2f1e, roughness: 0.52, side: THREE.DoubleSide })); // cuoio lucidato
   }
   // quartieri (falde di cuoio ai lati, sotto le cosce)
   for (const s of [-1, 1]) {
@@ -287,7 +287,7 @@ export function buildHorseTack(
     skin(shell(p, -0.24, 0.16, ta, tb, 6, 8, () => 0.03), leather);
   }
   // sottopancia
-  const strap = new THREE.MeshStandardMaterial({ color: 0x2a1d14, roughness: 0.8, side: THREE.DoubleSide });
+  const strap = new THREE.MeshStandardMaterial({ color: 0x2a1d14, roughness: 0.6, side: THREE.DoubleSide });
   for (const s of [-1, 1]) {
     const ta = s > 0 ? D(85) : D(-180);
     const tb = s > 0 ? D(180) : D(-85);

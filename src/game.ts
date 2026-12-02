@@ -205,7 +205,8 @@ export class Game {
     this.quality = q;
     saveQuality(q);
     const ultra = q === 'ultra';
-    horseSettings.realistic = q !== 'leggera'; // cavallo realistico con grafica Alta e Ultra (vale dalla prossima corsa)
+    horseSettings.realistic = q !== 'leggera';
+    this.world.dustRich = q !== 'leggera'; // cavallo realistico con grafica Alta e Ultra (vale dalla prossima corsa)
     this.world.setShadowQuality(ultra ? 4096 : q === 'alta' && !MOBILE ? 2048 : 1024);
     // ombre morbide (più costose) solo in Ultra
     const shadowType = ultra ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
@@ -231,7 +232,13 @@ export class Game {
     this.applyPixelRatio();
     this.postfx?.dispose();
     // effetti a schermo intero (bagliore, ombre di contatto, sfocatura) solo in Ultra: ognuno ridisegna tutto lo schermo
-    this.postfx = ultra ? new PostFX(this.renderer, this.world.scene, this.world.camera, this.cssSize.w, this.cssSize.h, true) : null;
+    // Ultra: tutto (ombre di contatto, scia di velocità). Alta sul computer: colore da film e bagliore, leggeri.
+    // Sui telefoni in Alta niente effetti a schermo intero (memoria): resta la vignettatura disegnata a parte.
+    this.postfx = ultra
+      ? new PostFX(this.renderer, this.world.scene, this.world.camera, this.cssSize.w, this.cssSize.h, { ssao: true, bloom: 0.2, speed: true })
+      : q === 'alta' && !MOBILE
+        ? new PostFX(this.renderer, this.world.scene, this.world.camera, this.cssSize.w, this.cssSize.h, { ssao: false, bloom: 0.14, speed: false })
+        : null;
     this.warmUp();
   }
 
@@ -440,8 +447,10 @@ export class Game {
       this.world.update(this.paused ? 0 : dt);
       if (this.postfx) {
         // la sfocatura al rallentatore costa un secondo disegno della scena: solo con grafica Ultra
-        this.postfx.setFocus(this.quality === 'ultra' ? this.world.focus : null);
+        this.postfx.setFocus(this.world.focus);
+        this.postfx.setSpeed(this.paused ? 0 : this.world.speedFx);
         this.postfx.render();
+        this.world.speedFx = 0; // ogni scena lo reimposta a ogni fotogramma
       } else {
         this.renderer.render(this.world.scene, this.world.camera);
       }

@@ -102,7 +102,7 @@ export class World {
   private readonly finalFlagsMirror = new FlagSet();
   private readonly flagPoleMat = new THREE.MeshLambertMaterial({ map: stripeTexture() });
   private readonly flagClothMat = new THREE.MeshLambertMaterial({ color: 0x2e8b3e, side: THREE.DoubleSide });
-  private readonly sunOffset = new THREE.Vector3(-70, 90, 55);
+  private readonly sunOffset = new THREE.Vector3(-80, 68, 62);
   private hemi!: THREE.HemisphereLight;
   private skyMat!: THREE.ShaderMaterial;
   private readonly floodGlows: THREE.Object3D[] = [];
@@ -119,6 +119,10 @@ export class World {
   private debris: { m: THREE.Object3D; vel: THREE.Vector3; spin: THREE.Vector3; life: number; ground: number }[] = [];
   /** Scala del tempo per i pezzi in volo (le scene la abbassano durante il rallentatore). */
   fxScale = 1;
+  /** Quanto si sente la velocità (0…1): le scene lo impostano, la scia di velocità lo usa. */
+  speedFx = 0;
+  /** Polvere più ricca (grafica Alta e Ultra). */
+  dustRich = false;
   private splinterGeo = new THREE.BoxGeometry(0.035, 0.012, 0.11);
   private splinterMat = new THREE.MeshStandardMaterial({ color: 0xc9a46a, roughness: 0.8 });
   /** Distanza di messa a fuoco per la sfocatura al rallentatore (null = niente sfocatura). */
@@ -181,15 +185,15 @@ export class World {
     const sky = new THREE.Mesh(geo, mat);
     sky.name = 'sky'; // nascosto quando c'è la foto HDRI del cielo
     this.scene.add(sky);
-    this.scene.fog = new THREE.Fog(0xdfe8ea, 220, 900);
+    this.scene.fog = new THREE.Fog(0xd8e0e2, 140, 760); // foschia del pomeriggio: le colline lontane sfumano
   }
 
   private buildLights(): void {
-    this.hemi = new THREE.HemisphereLight(0xd6e8ff, 0x7a6a48, 0.45);
+    this.hemi = new THREE.HemisphereLight(0xcfe2ff, 0x8a6f48, 0.42);
     this.scene.add(this.hemi);
-    const sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
+    const sun = new THREE.DirectionalLight(0xffe4bd, 2.45); // sole di metà pomeriggio, caldo
     this.sun = sun;
-    sun.position.set(-70, 90, 55);
+    sun.position.set(-80, 68, 62); // più basso: ombre più lunghe
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     const sc = sun.shadow.camera;
@@ -218,7 +222,7 @@ export class World {
     const sandGeo = new THREE.ShapeGeometry(new THREE.Shape(outline));
     sandGeo.rotateX(-Math.PI / 2);
     // sabbia: texture PBR con i granelli in rilievo (UV in metri → ripetizione ogni 3 m)
-    const sandMat = pbr('sand', 1 / 3, { color: 0xfff2dc, normal: 1.4 });
+    const sandMat = pbr('sand', 1 / 3, { color: 0xfff2dc, normal: 1.9 }); // granelli e impronte più in rilievo
     const sand = new THREE.Mesh(sandGeo, sandMat);
     sand.receiveShadow = true;
     this.scene.add(sand);
@@ -271,7 +275,7 @@ export class World {
 
   private buildRings(): void {
     const dark = new THREE.MeshStandardMaterial({ color: 0x1d1d1d, roughness: 0.8 });
-    const metal = new THREE.MeshStandardMaterial({ color: 0xd8dde2, metalness: 0.9, roughness: 0.25 });
+    const metal = new THREE.MeshStandardMaterial({ color: 0xd8dde2, metalness: 0.95, roughness: 0.16, envMapIntensity: 1.5 });
     S_RINGS.forEach((s, i) => {
       const base = trackPos(s, RAIL_OUT - R + 0.6);
       const top = trackPos(s, RING_OFFSET);
@@ -771,14 +775,14 @@ export class World {
       } else if (sky) sky.visible = true;
       this.skyMat.uniforms.top.value.set(0x6fa3d6);
       this.skyMat.uniforms.bottom.value.set(0xe8eef0);
-      sc.environmentIntensity = 0.85;
-      sc.fog = new THREE.Fog(0xdfe8ea, 220, 900);
-      this.hemi.color.set(0xd6e8ff);
-      this.hemi.groundColor.set(0x7a6a48);
-      this.hemi.intensity = 0.45;
-      this.sun.color.set(0xfff0d8);
-      this.sun.intensity = 2.2;
-      this.sunOffset.set(-70, 90, 55);
+      sc.environmentIntensity = 0.8;
+      sc.fog = new THREE.Fog(0xd8e0e2, 140, 760);
+      this.hemi.color.set(0xcfe2ff);
+      this.hemi.groundColor.set(0x8a6f48);
+      this.hemi.intensity = 0.42;
+      this.sun.color.set(0xffe4bd);
+      this.sun.intensity = 2.45;
+      this.sunOffset.set(-80, 68, 62);
       this.floodHeadMat.color.set(0x8a8a8a);
       renderer.toneMappingExposure = 1.05;
     }
@@ -839,11 +843,13 @@ export class World {
 
   kickDust(x: number, z: number, h: number, speed: number): void {
     if (this.dust.length > 280) return;
-    for (let i = 0; i < 2; i++) {
+    // a galoppo pieno la sabbia si alza di più
+    const n = this.dustRich ? (speed > 11 ? 4 : 3) : 2;
+    for (let i = 0; i < n; i++) {
       this.dust.push({
         pos: new THREE.Vector3(x - Math.cos(h) * 1.1 + (Math.random() - 0.5) * 0.6, 0.15, z - Math.sin(h) * 1.1 + (Math.random() - 0.5) * 0.6),
         vel: new THREE.Vector3(-Math.cos(h) * speed * 0.08 + (Math.random() - 0.5), 0.8 + Math.random() * 0.8, -Math.sin(h) * speed * 0.08 + (Math.random() - 0.5)),
-        life: 0.9,
+        life: this.dustRich ? 0.8 + Math.random() * 0.6 : 0.9,
       });
     }
   }
