@@ -233,14 +233,20 @@ const GradeShader = {
     saturation: { value: 1.1 },
     grain: { value: 0.018 },
     time: { value: 0 },
+    texel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
+    sharpen: { value: 0.35 },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float vignette; uniform float warmth; uniform float contrast;
-    uniform float saturation; uniform float grain; uniform float time; varying vec2 vUv;
+    uniform float saturation; uniform float grain; uniform float time; uniform vec2 texel; uniform float sharpen; varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + time) * 43758.5453); }
     void main(){
       vec4 c = texture2D(tDiffuse, vUv);
+      // nitidezza: recupera i dettagli fini che l'antiscalettatura ammorbidisce
+      vec3 nb = texture2D(tDiffuse, vUv + vec2(texel.x, 0.0)).rgb + texture2D(tDiffuse, vUv - vec2(texel.x, 0.0)).rgb
+              + texture2D(tDiffuse, vUv + vec2(0.0, texel.y)).rgb + texture2D(tDiffuse, vUv - vec2(0.0, texel.y)).rgb;
+      c.rgb = max(vec3(0.0), c.rgb + (c.rgb - nb * 0.25) * sharpen);
       // curva a S morbida attorno al grigio medio
       vec3 x = clamp(c.rgb, 0.0, 1.0);
       vec3 s = x * x * (3.0 - 2.0 * x);
@@ -307,7 +313,7 @@ export class PostFX {
       c.addPass(this.ao);
     }
     // bagliore solo sulle parti molto luminose (cielo, metallo, sabbia al sole)
-    c.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), opts.bloom, 0.45, 0.92));
+    c.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), opts.bloom, 0.4, 0.96));
     // sfocatura dello sfondo: solo nel rallentatore al bersaglio
     this.bokeh = new BokehPass(scene, camera, { focus: 10, aperture: 0.0025, maxblur: 0.004 });
     this.bokeh.enabled = false;
@@ -318,10 +324,11 @@ export class PostFX {
       this.speedPass.enabled = false;
       c.addPass(this.speedPass);
     }
-    this.grade = new ShaderPass(GradeShader);
-    c.addPass(this.grade);
+    // prima l'antiscalettatura, poi colore e nitidezza (così la nitidezza non viene di nuovo ammorbidita)
     this.fxaa = new ShaderPass(FXAAShader);
     c.addPass(this.fxaa);
+    this.grade = new ShaderPass(GradeShader);
+    c.addPass(this.grade);
     this.composer = c;
     this.setSize(w, h, renderer.getPixelRatio());
   }
@@ -335,6 +342,7 @@ export class PostFX {
     this.composer.setPixelRatio(pixelRatio);
     this.composer.setSize(w, h);
     this.ao?.setSize(w * pixelRatio, h * pixelRatio);
+    (this.grade.uniforms as Record<string, THREE.IUniform>)['texel'].value.set(1 / (w * pixelRatio), 1 / (h * pixelRatio));
     const res = this.fxaa.material.uniforms['resolution'];
     if (res) res.value.set(1 / (w * pixelRatio), 1 / (h * pixelRatio));
   }
@@ -366,7 +374,10 @@ export class PostFX {
       this.speedPass.enabled = this.speed > 0.01 && this.focus === null;
       (this.speedPass.uniforms as Record<string, THREE.IUniform>)['amount'].value = this.speed * 0.035;
     }
-    (this.grade.uniforms as Record<string, THREE.IUniform>)['time'].value = (performance.now() % 10000) / 1000;
+    const gu = this.grade.uniforms as Record<string, THREE.IUniform>;
+    gu['time'].value = (performance.now() % 10000) / 1000;
+    // mentre si mira niente grana: il bersaglio deve essere pulito
+    gu['grain'].value = this.focus !== null ? 0 : 0.018;
     if (this.focus !== null) (this.bokeh.uniforms as Record<string, THREE.IUniform>)['focus'].value = this.focus;
     this.composer.render();
   }

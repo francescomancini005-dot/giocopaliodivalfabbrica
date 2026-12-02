@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { DIAG, FINAL_PATH, LANE_HALF, RAIL_HALF, STEP, finalPoint } from '../finalpath';
 import { RIONI } from '../rioni';
 import { RING_SPECS } from '../rules';
-import { LANE_IN, L, R, RAIL_OUT, S, S_RINGS, S_SAR, makeFlags, trackPoint } from '../track';
+import { LANE_IN, L, R, RAIL_OUT, S, S_MOSSA, S_RINGS, S_SAR, makeFlags, trackPoint } from '../track';
 import { seeded } from '../ui';
 import { buildBackdrop } from './backdrop';
 import { buildCrowd, type Person } from './crowd';
@@ -119,6 +119,58 @@ export class World {
   private debris: { m: THREE.Object3D; vel: THREE.Vector3; spin: THREE.Vector3; life: number; ground: number }[] = [];
   /** Scala del tempo per i pezzi in volo (le scene la abbassano durante il rallentatore). */
   fxScale = 1;
+  private mossa: THREE.Group | null = null;
+  // impronte degli zoccoli sulla sabbia (le più vecchie vengono riusate)
+  private readonly prints = new THREE.InstancedMesh(
+    new THREE.CircleGeometry(0.075, 10).rotateX(-Math.PI / 2).scale(1, 1, 1.25),
+    new THREE.MeshBasicMaterial({ color: 0x5e4a30, transparent: true, opacity: 0.32, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+    700,
+  );
+  private printN = 0;
+  private printSide = 1;
+
+  /** Lascia un'impronta dove il cavallo ha appena poggiato lo zoccolo. */
+  hoofPrint(x: number, z: number, h: number): void {
+    if (this.printN === 0) {
+      this.prints.count = 0;
+      this.prints.frustumCulled = false;
+      if (!this.prints.parent) this.scene.add(this.prints);
+    }
+    this.printSide = -this.printSide;
+    const lx = -Math.sin(h) * 0.2 * this.printSide;
+    const lz = Math.cos(h) * 0.2 * this.printSide;
+    const back = 0.3 + Math.random() * 0.5;
+    this.tmpM.compose(
+      new THREE.Vector3(x + lx - Math.cos(h) * back, 0.012, z + lz - Math.sin(h) * back),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2 - h + (Math.random() - 0.5) * 0.5),
+      new THREE.Vector3(1, 1, 1),
+    );
+    this.prints.setMatrixAt(this.printN % 700, this.tmpM);
+    this.printN++;
+    this.prints.count = Math.min(700, this.printN);
+    this.prints.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Sabbia pulita (nuova prova). */
+  clearPrints(): void {
+    this.printN = 0;
+    this.prints.count = 0;
+  }
+  private glowMat: THREE.MeshStandardMaterial | null = null;
+  private glowPrev = new THREE.Color();
+
+  /** Mette in risalto il bersaglio da colpire (un filo di luce propria), o lo spegne con null. */
+  highlight(mesh: THREE.Object3D | null): void {
+    const m = mesh && ((mesh as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined);
+    const mat = m && 'emissive' in m ? m : null;
+    if (mat === this.glowMat) return;
+    if (this.glowMat) this.glowMat.emissive.copy(this.glowPrev);
+    this.glowMat = mat;
+    if (mat) {
+      this.glowPrev.copy(mat.emissive);
+      mat.emissive.set(0x3a3428);
+    }
+  }
   /** Quanto si sente la velocità (0…1): le scene lo impostano, la scia di velocità lo usa. */
   speedFx = 0;
   /** Polvere più ricca (grafica Alta e Ultra). */
@@ -140,6 +192,7 @@ export class World {
     this.buildGround();
     this.buildRails();
     this.buildTrackFlags();
+    this.buildMossa();
     this.buildRings();
     this.saracinoDisk = this.buildSaracino();
     this.buildCoinAndStatues();
@@ -262,6 +315,28 @@ export class World {
       pts.push(new THREE.Vector3(u * Math.cos(DIAG) - bow * Math.sin(DIAG), 0, u * Math.sin(DIAG) + bow * Math.cos(DIAG)));
     }
     this.scene.add(this.railAlong(pts, false));
+  }
+
+  /** Linea della mossa: riga bianca sulla sabbia attraverso la corsia, con due paletti bianchi e rossi. */
+  private buildMossa(): void {
+    const g = new THREE.Group();
+    const a = trackPoint(S_MOSSA, LANE_IN - R);
+    const b = trackPoint(S_MOSSA, RAIL_OUT - R - 0.3);
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.14), new THREE.MeshBasicMaterial({ color: 0xf6f6f2 }));
+    line.rotation.x = -Math.PI / 2;
+    line.rotation.z = -Math.atan2(b.y - a.y, b.x - a.x);
+    line.position.set((a.x + b.x) / 2, 0.025, (a.y + b.y) / 2);
+    g.add(line);
+    const poleMat = new THREE.MeshStandardMaterial({ map: stripeTexture(), roughness: 0.6 });
+    for (const p of [trackPoint(S_MOSSA, LANE_IN - R - 0.6), trackPoint(S_MOSSA, RAIL_OUT - R - 0.15)]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.5, 8), poleMat);
+      pole.position.set(p.x, 0.75, p.y);
+      pole.castShadow = true;
+      g.add(pole);
+    }
+    this.mossa = g;
+    this.scene.add(g);
   }
 
   private buildTrackFlags(): void {
@@ -425,10 +500,10 @@ export class World {
     for (const sec of straights) {
       const zFront = sec.side * (RAIL_OUT + 3.5);
       for (let i = 0; i < STEPS; i++) {
-        const box = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.45 * (i + 1), DEPTH), concrete);
+        const box = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.45 * (i + 1), DEPTH, 1, i + 1, 1), concrete);
         box.position.set(0, (0.45 * (i + 1)) / 2, zFront + sec.side * (i * DEPTH + DEPTH / 2));
         box.updateMatrix();
-        standGeos.push(box.geometry.applyMatrix4(box.matrix));
+        standGeos.push(bakeStepShade(box.geometry.applyMatrix4(box.matrix)));
         for (let x = x0 + 0.5; x < x1 - 0.3; x += 0.62) {
           addPeople(x + (seeds() - 0.5) * 0.2, 0.45 * (i + 1) + 0.45, zFront + sec.side * (i * DEPTH + DEPTH / 2), sec.colors, sec.side > 0 ? Math.PI : 0);
         }
@@ -448,11 +523,11 @@ export class World {
         const da = 1.6 / rr;
         for (let a = sec.a0; a < sec.a1; a += da) {
           const am = a + da / 2;
-          const box = new THREE.Mesh(new THREE.BoxGeometry(rr * da + 0.12, 0.45 * (i + 1), DEPTH), concrete);
+          const box = new THREE.Mesh(new THREE.BoxGeometry(rr * da + 0.12, 0.45 * (i + 1), DEPTH, 1, i + 1, 1), concrete);
           box.position.set(ccx + rr * Math.cos(am), (0.45 * (i + 1)) / 2, rr * Math.sin(am));
           box.rotation.y = -am - Math.PI / 2;
           box.updateMatrix();
-          standGeos.push(box.geometry.applyMatrix4(box.matrix));
+          standGeos.push(bakeStepShade(box.geometry.applyMatrix4(box.matrix)));
         }
         for (let a = sec.a0 + 0.3 / rr; a < sec.a1; a += 0.62 / rr) {
           addPeople(ccx + rr * Math.cos(a), 0.45 * (i + 1) + 0.45, rr * Math.sin(a), sec.colors, Math.atan2(-Math.cos(a), -Math.sin(a)));
@@ -462,6 +537,7 @@ export class World {
       const rb = RAIL_OUT + 3.5 + STEPS * DEPTH + 0.6;
       addBanner(sec.banner, 18, ccx + rb * Math.cos(am), rb * Math.sin(am), Math.atan2(-Math.cos(am), -Math.sin(am)));
     }
+    concrete.vertexColors = true; // ombre "cotte" ai piedi dei gradoni
     const stands = new THREE.Mesh(mergeGeometries(standGeos), concrete);
     stands.receiveShadow = true;
     this.scene.add(stands);
@@ -634,6 +710,7 @@ export class World {
     this.ringGroup.visible = !final;
     this.saracino.visible = !final;
     this.trackFlags.group.visible = !final;
+    if (this.mossa) this.mossa.visible = !final;
     this.resetFlags();
     this.setGuide(null);
     this.saracinoSpin.rotation.y = 0;
@@ -644,6 +721,7 @@ export class World {
     this.stalls.forEach((st) => st.reset());
     this.rings.forEach((r) => (r.visible = true));
     this.clearDebris();
+    this.clearPrints();
   }
 
   private clearDebris(): void {
@@ -920,3 +998,22 @@ export class World {
   }
 }
 
+
+/**
+ * Ombra "cotta" su un gradone: i punti in basso (dove il gradone tocca quello sotto) più scuri, quelli in alto
+ * pieni di luce. Costa zero mentre si gioca: è scritta nei vertici una volta sola.
+ */
+function bakeStepShade(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const p = geo.getAttribute('position') as THREE.BufferAttribute;
+  let y1 = -Infinity;
+  for (let i = 0; i < p.count; i++) y1 = Math.max(y1, p.getY(i));
+  const col = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    // si vede solo l'alzata in cima (0,45 m): scura dove tocca il gradone sotto, piena di luce sul bordo
+    const k = Math.max(0, Math.min(1, (p.getY(i) - (y1 - 0.45)) / 0.45));
+    const v = 0.6 + 0.4 * Math.sqrt(k);
+    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = v;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return geo;
+}

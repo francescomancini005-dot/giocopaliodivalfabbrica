@@ -10,6 +10,7 @@ import { CALM, drawWind, groundFactor, windDrift, type Conditions } from '../con
 import { diff } from '../difficulty';
 import { HORSES, Stamina, lapFactor, type HorseStats } from '../horses';
 import { EV_RIVAL_THRUST, EV_THRUST, Playback, Recorder, lerp, type BaseFrame } from '../replay';
+import { drawAimLens } from '../aimlens';
 import { IMPACT_DUR, impactScale, impactView } from '../three/impactcam';
 import { DIAG, FINAL_LEN, FINAL_PATH, LANE_HALF, RAIL_HALF, finalPoint, finalProject } from '../finalpath';
 import type { Game, Scene } from '../game';
@@ -199,6 +200,7 @@ export class FinalScene implements Scene {
   dispose(): void {
     releaseRider(this.meRider);
     releaseRider(this.rivalRider);
+    this.game.world.highlight(null);
     for (const p of [this.judge, ...this.crew.flat()]) if (p) releasePerson(p);
     this.judge = null;
     this.crew = [];
@@ -706,6 +708,7 @@ export class FinalScene implements Scene {
       if (this.impactT >= 0 && this.impactT < IMPACT_DUR) this.impactT += dt;
       const gdt = (this.aim ? dt * (this.aim.reach && !this.aim.resolved ? SLOWMO_REACH : SLOWMO) : dt) * impactScale(this.impactT);
       this.game.world.fxScale = gdt / Math.max(1e-4, dt);
+      this.game.world.highlight(this.aim && !this.aim.resolved ? this.game.world.finalDisks[0] : null);
       this.game.world.speedFx = this.phase === 'run' && !this.aim ? Math.max(0, Math.min(1, (this.v - 11) / 3)) : 0;
       this.lastGdt = gdt;
       this.t += gdt;
@@ -936,7 +939,10 @@ export class FinalScene implements Scene {
     this.meRider.setBank(Math.atan((this.yawRate * Math.abs(this.v)) / 9.81) * 0.7 + wobble);
     this.meRider.setPose(p.x, p.z, p.h);
     this.meRider.update(gdt, this.phase === 'ready' || this.holdT > 0 ? 0 : this.v);
-    for (let n = this.meRider.takeFootfalls(); n > 0; n--) this.game.sfx.hoof(0.08 + Math.min(1, this.v / 14) * 0.22);
+    for (let n = this.meRider.takeFootfalls(); n > 0; n--) {
+      this.game.sfx.hoof(0.08 + Math.min(1, this.v / 14) * 0.22);
+      if (this.v > 1.5 && this.phase !== 'replay') this.game.world.hoofPrint(p.x, p.z, p.h);
+    }
     // lance: alte in giro, giù negli ultimi 26 m prima del bersaglio
     const toT = FINAL_PATH.targetD - this.d;
     this.meRider.setLanceLower(!this.myShotDone && toT < 26 && toT > -1 ? 1 : 0);
@@ -953,7 +959,10 @@ export class FinalScene implements Scene {
     this.rivalRider.update(gdt, aiV);
     // zoccoli del rivale: più piano, e solo quando è vicino
     const near = Math.max(0, 1 - Math.hypot(q.x - p.x, q.z - p.z) / 40);
-    for (let n = this.rivalRider.takeFootfalls(); n > 0; n--) if (near > 0.05) this.game.sfx.hoof(0.18 * near);
+    for (let n = this.rivalRider.takeFootfalls(); n > 0; n--) {
+      if (near > 0.05) this.game.sfx.hoof(0.18 * near);
+      if (aiV > 1.5) this.game.world.hoofPrint(q.x, q.z, q.h);
+    }
     this.dustT += gdt;
     if (this.dustT > 0.12 && this.phase !== 'ready') {
       this.dustT = 0;
@@ -1385,6 +1394,7 @@ export class FinalScene implements Scene {
       g.beginPath();
       g.arc(x, y, 3, 0, Math.PI * 2);
       g.fill();
+      drawAimLens(g, { kind: 'disk', sizeCm: DISK_CM, tipX: a.tipX, tipY: a.tipY, calm }, W - 92, 262, 70);
       g.globalAlpha = 0.75 + 0.25 * Math.sin(a.t * 9);
       text(g, input.touchUI ? 'Premi COLPISCI · ◀ ▶ spostano la lancia' : a.mouse ? 'CLIC SINISTRO per colpire!' : 'SPAZIO o clic per colpire · A/D o tasto destro per mirare', W / 2, H - 120, a.mouse ? 30 : 22, { color: '#fff', align: 'center', baseline: 'middle', weight: 'bold', shadow: true, font: SANS });
       g.globalAlpha = 1;

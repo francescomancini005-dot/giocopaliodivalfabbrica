@@ -21,10 +21,11 @@ import {
   type RioneId,
   type RunResult,
 } from '../rules';
-import { L, LANE_IN, R, RAIL_OUT, S_LINE, S_RINGS, S_SAR, distToCurve, stadiumPath, trackProject } from '../track';
+import { L, LANE_IN, R, RAIL_OUT, S_LINE, S_MOSSA, S_RINGS, S_SAR, distToCurve, stadiumPath, trackProject } from '../track';
 import { MOUSE_FOLLOW, MOUSE_WOBBLE, mouseTargetCm } from '../three/mouseaim';
 import { acquireRider, releaseRider, type Rider } from '../three/rider';
 import { acquirePerson, releasePerson, type FieldPerson } from '../three/people';
+import { drawAimLens } from '../aimlens';
 import { IMPACT_DUR, impactScale, impactView } from '../three/impactcam';
 import { RING_OFFSET, RING_VIS, SAR_DISK_OFFSET, SAR_DISK_VIS, trackPos } from '../three/world';
 import { COL, H, SANS, W, drawEdgeWarning, drawFlagCount, drawPenaltyPopup, hudBar, drawButton, drawShield, parchment, pressButtons, text, type Button } from '../ui';
@@ -46,7 +47,10 @@ const RING_FEEL = [
   { wobble: 1.22, zone: 0.82, tol: -0.1 },
 ];
 const ringFeel = (t: Target) => (t.kind === 'ring' ? RING_FEEL[t.ring] : RING_FEEL[1]);
-const PRE_TIME = 30; // secondi per superare la linea del Saracino: poi il tempo parte comunque
+const PRE_TIME = 30; // secondi per superare la linea della mossa: poi il cavallo è libero e il tempo parte comunque
+const VTROT = 4.2; // prima della mossa: al massimo al trotto
+/** Metri dalla linea della mossa alla linea del Saracino (la rincorsa). */
+const RUNUP = ((((S_LINE - S_MOSSA) % L) + L) % L);
 const DEC = 2.6;
 const BRAKE = 5.5;
 const REACH = 1.0; // quanto la lancia arriva di lato
@@ -110,13 +114,16 @@ export class RunScene implements Scene {
   readonly racing = true;
   private phase: 'intro' | 'run' | 'aim' | 'done' | 'replay' | 'disk' = 'intro';
   private introT = 0;
-  private d = -24;
+  private d = -(RUNUP + 14); // si parte dietro la linea della mossa, in fondo al rettilineo
   // ---- movimento libero: posizione e direzione vere nel campo (la posizione sulla pista si ricava da qui)
   private px = 0;
   private pz = 0;
   private hd = 0;
   private yawRate = 0;
   private lineCrossed = false; // superata la linea del Saracino: da qui conta il percorso
+  private mossaCrossed = false; // superata la linea della mossa (in curva): si può galoppare
+  private prevRelM = -1; // posizione rispetto alla mossa al fotogramma prima
+  private mossaWarnT = 0;
   private offCourseT = 0;
   private preT = 0; // secondi passati prima del via (partenza libera)
   private timeForced = false; // scaduti i 30 secondi: il tempo corre anche dietro la linea
@@ -256,6 +263,7 @@ export class RunScene implements Scene {
     for (const p of this.people) releasePerson(p);
     this.people.length = 0;
     releaseRider(this.rider);
+    w.highlight(null);
     w.setGuide(null);
     w.focus = null;
   }
@@ -265,6 +273,7 @@ export class RunScene implements Scene {
     this.d = d;
     this.setFromTrack(d, 0);
     if (d >= 0) this.lineCrossed = true;
+    this.mossaCrossed = true;
     for (const t of this.targets) if (t.d < d) t.resolved = true;
     this.placeRider(0);
   }
@@ -325,6 +334,7 @@ export class RunScene implements Scene {
       if (left <= 5 && Math.ceil(left) !== before) this.game.sfx.beep(false);
       if (left <= 0) {
         this.timeForced = true;
+        this.mossaCrossed = true;
         this.say('30 secondi scaduti: il tempo parte!', '#ff8a5b');
         this.game.sfx.beep(true);
       }
@@ -354,6 +364,12 @@ export class RunScene implements Scene {
       return;
     }
 
+    // bersaglio in risalto mentre si mira
+    {
+      const a = this.aim;
+      const w = this.game.world;
+      w.highlight(a && !a.resolved ? (a.target.kind === 'ring' ? w.rings[a.target.ring] : w.saracinoDisk) : null);
+    }
     // scia di velocità solo a galoppo pieno, mai mentre si mira
     this.game.world.speedFx = this.phase === 'run' ? Math.max(0, Math.min(1, (this.v - 11.5) / 3)) : 0;
     if (this.phase === 'run') {
@@ -444,7 +460,8 @@ export class RunScene implements Scene {
     // fiato: spronare lo consuma, da stanco il cavallo perde un po' di velocità
     // volata: nel rettilineo finale si può spingere oltre, ma il fiato va via il doppio più in fretta
     this.sprint = control && this.d > this.totalDist - (this.kind === 'anelli' ? 90 : 70) && this.d < this.totalDist && this.stamina.value > 0.12;
-    if (this.phase !== 'done') this.stamina.update(gdt, control && c.spur && this.v > VCRUISE - 0.5, this.sprint ? 2 : 1);
+    // la rincorsa dalla mossa al Saracino stanca poco (un terzo)
+    if (this.phase !== 'done') this.stamina.update(gdt, control && c.spur && this.v > VCRUISE - 0.5, this.sprint ? 2 : this.lineCrossed ? 1 : 0.33);
     const vmax = this.vmax * (1 - 0.07 * this.stamina.tired) * (this.sprint ? 1.06 : 1) * (this.fallen ? 0 : 1) * (this.stumbleT > 0 ? 0.8 : 1);
     if (control && c.spur && this.stamina.tired > 0.3) {
       this.snortT -= gdt;
@@ -458,7 +475,16 @@ export class RunScene implements Scene {
       }
     }
     if (control) {
-      if (this.preStart && !c.spur) {
+      if (!this.mossaCrossed && !this.timeForced) {
+        // prima della linea della mossa: libero ovunque, ma al massimo al trotto (S per indietreggiare)
+        if (c.spur) this.v = Math.min(VTROT, this.v + 3 * gdt);
+        else if (c.brake) this.v = Math.max(-1.6, this.v - 4 * gdt);
+        else this.v = this.v > 0 ? Math.max(0, this.v - 3 * gdt) : Math.min(0, this.v + 3 * gdt);
+        if (c.spur && this.mossaWarnT <= 0) {
+          this.mossaWarnT = 4;
+          this.say('Al trotto fino alla linea della mossa', '#ffd27a');
+        }
+      } else if (this.preStart && !c.spur) {
         // dietro la linea: senza W il cavallo si ferma; con S indietreggia al passo per prendere la rincorsa
         if (c.brake) this.v = Math.max(-1.6, this.v - 4 * gdt);
         else this.v = this.v > 0 ? Math.max(0, this.v - 3 * gdt) : Math.min(0, this.v + 3 * gdt);
@@ -479,7 +505,12 @@ export class RunScene implements Scene {
     const steering = steer !== 0;
     // a galoppo pieno si gira in modo più ampio e progressivo
     const maxYaw = Math.min(1.9, 0.6 + 8 / (Math.abs(this.v) + 2));
-    const assisted = (racing || this.phase === 'aim' || this.phase === 'done') && Math.abs(RunScene.angDiff(here.heading, this.hd)) < 1.2;
+    // l'aiuto in curva c'è dalla mossa in poi (prima il cavallo è libero)
+    const aligned = Math.abs(RunScene.angDiff(here.heading, this.hd));
+    const assisted =
+      ((racing || this.mossaCrossed || this.phase === 'aim' || this.phase === 'done') && aligned < 1.2) ||
+      // prima della mossa: se vai nel verso della pista e non sterzi, il cavallo segue la curva da solo
+      (!steering && this.v > 0.5 && aligned < 0.6 && here.offset > OUT_LIMIT && here.offset < RAIL_LIMIT);
     if (assisted) {
       // aiuto: il cavallo prende la curva da solo e si rimette nel verso della pista; lo sterzo si somma
       const ff = here.curve ? -this.v / Math.max(6, r0) : 0;
@@ -576,15 +607,33 @@ export class RunScene implements Scene {
       }
     }
 
+    // ---- linea della mossa: passata nel verso giusto (dentro la pista) si può galoppare
+    this.mossaWarnT -= gdt;
+    const relM = (((s - S_MOSSA) % L) + L) % L;
+    const inLane = this.o > OUT_LIMIT - 1 && this.o < RAIL_LIMIT + 0.5;
+    if (!this.mossaCrossed && !this.timeForced) {
+      const fwd = Math.cos(RunScene.angDiff(this.hd, pr.heading)) > 0.3;
+      if (inLane && fwd && this.prevRelM > L - 6 && relM < 6) {
+        this.mossaCrossed = true;
+        this.game.sfx.beep(false);
+        this.say('Mossa! Via al galoppo', '#7dff8a');
+      } else if (inLane && relM > 4 && relM < RUNUP + 15 && this.mossaWarnT <= 0) {
+        // nel tratto tra la mossa e il Saracino senza essere partiti: si torna indietro
+        this.mossaWarnT = 3;
+        this.say('Torna dietro la linea della mossa', '#ffb36b');
+      }
+    }
+    this.prevRelM = relM;
+
     // ---- avanzamento lungo il percorso (conta solo seguendo la pista, niente scorciatoie)
     const prev = this.d;
     const rel = (((s - S_LINE) % L) + L) % L; // da 0 a L dopo la linea
     if (!this.lineCrossed) {
       // prima del via: si conta quanto manca alla linea solo se si è sul rettilineo di partenza, già in pista
-      const onStraight = rel > L - 70 && this.o > OUT_LIMIT - 1 && this.o < RAIL_LIMIT + 0.5;
+      const onStraight = rel > L - (RUNUP + 25) && this.o > OUT_LIMIT - 1 && this.o < RAIL_LIMIT + 0.5;
       const near = rel < 6 && this.o > OUT_LIMIT - 1 && this.o < RAIL_LIMIT + 0.5;
       const forward = Math.cos(RunScene.angDiff(this.hd, pr.heading)) > 0.3;
-      if (near && prev < 0 && prev > -8 && forward) {
+      if (near && prev < 0 && prev > -8 && forward && (this.mossaCrossed || this.timeForced)) {
         this.lineCrossed = true;
         this.d = rel;
         if (!this.timeForced) this.game.sfx.beep(true); // linea superata: il tempo parte
@@ -617,7 +666,10 @@ export class RunScene implements Scene {
     this.rider.setPose(p.x, p.z, p.h);
     this.rider.update(gdt, Math.abs(this.v));
     // zoccoli a tempo con il galoppo (più forti quando si va forte)
-    for (let n = this.rider.takeFootfalls(); n > 0; n--) this.game.sfx.hoof(0.08 + Math.min(1, Math.abs(this.v) / 14) * 0.22);
+    for (let n = this.rider.takeFootfalls(); n > 0; n--) {
+      this.game.sfx.hoof(0.08 + Math.min(1, Math.abs(this.v) / 14) * 0.22);
+      if (Math.abs(this.v) > 1.5 && this.phase !== 'replay') this.game.world.hoofPrint(p.x, p.z, p.h);
+    }
     this.dustT += gdt * this.v;
     if (this.v > 7 && this.dustT > 2.5) {
       this.dustT = 0;
@@ -823,7 +875,7 @@ export class RunScene implements Scene {
     const r = this.result;
     this.autoT = 0;
     this.buttons = [{
-      x: W / 2 - 110, y: 404, w: 220, h: 50, label: 'Continua', primary: true,
+      x: W / 2 - 110, y: 452, w: 220, h: 50, label: 'Continua', primary: true,
       onClick: () => {
         this.dispose();
         this.onDone(r);
@@ -958,10 +1010,12 @@ export class RunScene implements Scene {
       look.set(disk.x * 0.6 + p.x * 0.4, 1.2, disk.z * 0.6 + p.z * 0.4);
       fov = 46;
     } else if (pb.t < this.replayHit - 0.2) {
-      // di lato, dalla parte opposta al Saracino: si vede il cavallo arrivare
-      pos.set(p.x + rx * 7 + fx * 3, 2.1, p.z + rz * 7 + fz * 3);
-      look.set(p.x + fx * 2, 1.5, p.z + fz * 2);
-      fov = 50;
+      // regia televisiva: telecamera fissa in tribuna, dalla parte opposta al Saracino, con il teleobiettivo che segue il cavallo
+      const out = -sside; // lato opposto al Saracino rispetto alla corsa (destra del cavaliere = (−hz, hx))
+      const dist = RAIL_OUT - R + 12; // oltre la staccionata, sui gradoni
+      pos.set(disk.x - hx * 6 - hz * out * dist, 7.5, disk.z - hz * 6 + hx * out * dist);
+      look.set(p.x + fx * 1.5, 1.6, p.z + fz * 1.5);
+      fov = 26;
     } else if (pb.t < this.replayHit + 0.12) {
       // ravvicinata sul disco: la lancia che arriva
       pos.set(disk.x + hx * 2.4 - hz * 1.1, disk.y + 0.35, disk.z + hz * 2.4 + hx * 1.1);
@@ -1100,7 +1154,7 @@ export class RunScene implements Scene {
     g.beginPath();
     g.arc(30, 22, 8, 0, Math.PI * 2);
     g.fill();
-    text(g, `REPLAY · il colpo al Saracino · ${['di lato', 'dal bersaglio', "dall'alto"][this.replayPass]}`, 48, 29, 20, { color: '#fff', weight: 'bold', font: SANS });
+    text(g, `REPLAY · il colpo al Saracino · ${['dalla tribuna', 'dal bersaglio', "dall'alto"][this.replayPass]}`, 48, 29, 20, { color: '#fff', weight: 'bold', font: SANS });
     text(g, input.touchUI ? 'Tocca per saltare' : 'Clic o SPAZIO per saltare', W - 16, H - 16, 15, { color: '#cbb994', align: 'right', font: SANS });
     const slow = this.replaySpeed(this.replay!.t) < 0.2;
     if (slow) text(g, 'RALLENTATORE', W / 2, H - 16, 18, { color: COL.gold, align: 'center', weight: 'bold', font: SANS });
@@ -1157,6 +1211,12 @@ export class RunScene implements Scene {
       g.beginPath();
       g.arc(x, y, 3, 0, Math.PI * 2);
       g.fill();
+      // lente di mira: il bersaglio ingrandito e sempre nitido
+      drawAimLens(
+        g,
+        { kind: a.target.kind === 'ring' ? 'ring' : 'saracino', sizeCm: a.target.kind === 'ring' ? RING_SPECS[a.target.ring].diamCm : 0, tipX: a.tipX, tipY: a.tipY, calm },
+        W - 92, 262, 70,
+      );
       g.globalAlpha = 0.75 + 0.25 * Math.sin(a.t * 9);
       text(g, input.touchUI ? 'Premi COLPISCI · ◀ ▶ spostano la lancia' : a.mouse ? 'CLIC SINISTRO per colpire!' : 'SPAZIO o clic per colpire · A/D o tasto destro per mirare', W / 2, H - 120, a.mouse ? 30 : 22, {
         color: '#fff', align: 'center', baseline: 'middle', weight: 'bold', shadow: true, font: SANS,
@@ -1329,7 +1389,7 @@ export class RunScene implements Scene {
     g.stroke();
     g.restore();
     text(g, `0:${String(Math.ceil(left)).padStart(2, '0')}`, W / 2, 96, 36, { color: urgent ? '#ff7676' : COL.gold, align: 'center', weight: '700', font: SANS });
-    text(g, 'IL TEMPO PARTE QUANDO SUPERI LA LINEA DEL SARACINO', W / 2, 132, 14, { color: '#fff', align: 'center', weight: '700', font: SANS, spacing: 1.5, shadow: true });
+    text(g, this.mossaCrossed ? 'GALOPPA! IL TEMPO PARTE ALLA LINEA DEL SARACINO' : 'AL TROTTO FINO ALLA LINEA DELLA MOSSA (CURVA DEL PEDICINO), POI GALOPPO', W / 2, 132, 14, { color: '#fff', align: 'center', weight: '700', font: SANS, spacing: 1.5, shadow: true });
     if (this.preT < 6) {
       g.save();
       g.globalAlpha = Math.min(1, (6 - this.preT) * 1.5);

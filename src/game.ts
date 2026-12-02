@@ -28,6 +28,9 @@ export interface Scene {
 /** Tasti che fanno da "azione" (colpire, confermare). */
 const ACTION_KEYS = new Set(['Space', 'Enter']);
 
+/** Sotto questa risoluzione non si scende (sotto lo 0,8 l'immagine diventa troppo impastata). */
+const PR_FLOOR = 0.8;
+
 export class Game {
   scene!: Scene;
   tournament: Tournament | null = null;
@@ -90,6 +93,7 @@ export class Game {
         }
       }
       if (e.pointerType === 'touch') {
+        this.lastTouchT = performance.now();
         input.touchUI = true;
         this.goFullscreen();
       }
@@ -121,6 +125,9 @@ export class Game {
     });
     ui.addEventListener('mousedown', (e) => {
       e.preventDefault();
+      // Safari, dopo un tocco, manda anche un "clic" finto nello stesso punto: lo si ignora
+      // (altrimenti premerebbe il pulsante della schermata appena comparsa, es. "Palio completo")
+      if (performance.now() - this.lastTouchT < 900) return;
       this.sfx.unlock();
       input.mouse = mouseGame(e);
       if (e.button === 2) input.mouseAim = true;
@@ -218,7 +225,8 @@ export class Game {
         if (m) (Array.isArray(m) ? m : [m]).forEach((x) => (x.needsUpdate = true));
       });
     }
-    this.maxPR = Math.min(window.devicePixelRatio || 1, ultra ? 1.5 : 1);
+    // risoluzione: più alta = più nitido (gli schermi dei telefoni hanno il doppio dei pixel)
+    this.maxPR = Math.min(window.devicePixelRatio || 1, ultra ? 1.5 : q === 'alta' ? (MOBILE ? 1.3 : 1.25) : 1);
     // passando ad Alta/Ultra dopo aver iniziato in Leggera, i file pesanti si scaricano in sottofondo
     if (q !== 'leggera' && (!assets.horseReal || !assets.riderReal || (!assets.skyHigh && !MOBILE))) {
       void loadHeavyAssets().then(({ skyChanged }) => {
@@ -235,9 +243,9 @@ export class Game {
     // Ultra: tutto (ombre di contatto, scia di velocità). Alta sul computer: colore da film e bagliore, leggeri.
     // Sui telefoni in Alta niente effetti a schermo intero (memoria): resta la vignettatura disegnata a parte.
     this.postfx = ultra
-      ? new PostFX(this.renderer, this.world.scene, this.world.camera, this.cssSize.w, this.cssSize.h, { ssao: true, bloom: 0.2, speed: true })
+      ? new PostFX(this.renderer, this.world.scene, this.world.camera, this.cssSize.w, this.cssSize.h, { ssao: true, bloom: 0.12, speed: true })
       : q === 'alta' && !MOBILE
-        ? new PostFX(this.renderer, this.world.scene, this.world.camera, this.cssSize.w, this.cssSize.h, { ssao: false, bloom: 0.14, speed: false })
+        ? new PostFX(this.renderer, this.world.scene, this.world.camera, this.cssSize.w, this.cssSize.h, { ssao: false, bloom: 0.08, speed: false })
         : null;
     this.warmUp();
   }
@@ -265,8 +273,8 @@ export class Game {
     // mai durante il rallentatore: cambiare risoluzione costa un attimo e si sentirebbe proprio al bersaglio
     if (document.visibilityState !== 'visible' || !this.world || this.world.focus !== null) return;
     const tooSlow = this.scene.racing ? avg > 1 / 30 : avg > 1 / 45;
-    if (tooSlow && this.pr > 0.7) {
-      this.pr = Math.max(0.7, Math.round((this.pr - 0.1) * 100) / 100);
+    if (tooSlow && this.pr > PR_FLOOR) {
+      this.pr = Math.max(PR_FLOOR, Math.round((this.pr - 0.1) * 100) / 100);
       this.applyPixelRatio();
     } else if (!this.scene.racing && avg < 1 / 57 && this.pr < this.maxPR) {
       this.pr = Math.min(this.maxPR, Math.round((this.pr + 0.05) * 100) / 100);
@@ -379,6 +387,8 @@ export class Game {
 
   /** Smista un tocco/clic: menu di pausa, pulsante ❚❚ o la scena. */
   private press(x: number, y: number): void {
+    // appena cambiata schermata, un tocco "rimasto indietro" non deve premere i nuovi pulsanti
+    if (x >= 0 && this.sceneT < 0.45) return;
     if (this.paused) {
       pressButtons(this.pauseButtons, x, y);
       return;
@@ -390,6 +400,7 @@ export class Game {
     this.scene.down(x, y);
   }
   private sceneT = 0;
+  private lastTouchT = -1e9;
 
   go(scene: Scene): void {
     this.scene = scene;

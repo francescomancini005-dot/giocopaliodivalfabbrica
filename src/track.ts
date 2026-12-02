@@ -17,6 +17,11 @@ export const sy = (y: number) => FIELD.cy + y * FIELD.k;
 // Punti notevoli (ascissa curvilinea s lungo la corsia)
 export const S_LINE = S - 8; // linea del Saracino: partenza e traguardo
 export const S_SAR = S - 12; // Saracino, sul lato interno
+/**
+ * Linea della mossa: nella curva della partenza, davanti al settore del Pedicino. Prima di questa linea
+ * il cavallo va solo al passo/trotto; passata, può galoppare. Il tempo parte comunque alla linea del Saracino.
+ */
+export const S_MOSSA = 2 * S + Math.PI * R * 1.4;
 export const S_RINGS = [S + Math.PI * R + S / 2, S - 37, S - 24]; // 7 cm (da solo), 6 e 5 cm (consecutivi dopo la curva)
 
 export interface TrackPoint {
