@@ -14,6 +14,15 @@ export type Role = 'giudice' | 'maestro' | 'collaboratore';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
+/** Ruota l'osso (nel mondo) perché il segmento osso→figlio punti nella direzione data. */
+function aimBone(bone: THREE.Object3D, child: THREE.Object3D, dir: THREE.Vector3): void {
+  bone.updateMatrixWorld(true);
+  const a = bone.getWorldPosition(new THREE.Vector3());
+  const b = child.getWorldPosition(new THREE.Vector3());
+  const cur = b.sub(a).normalize();
+  rotateWorld(bone, new THREE.Quaternion().setFromUnitVectors(cur, dir.clone().normalize()));
+}
+
 export class FieldPerson {
   readonly root = new THREE.Group();
   readonly realistic: boolean;
@@ -71,15 +80,17 @@ export class FieldPerson {
       }
       mesh.material = m;
     });
-    // braccia giù lungo i fianchi (il modello è in posa a T), un filo piegate
-    const fwd = new THREE.Vector3(0, 0, 1);
-    const left = this.bones['UpperArm.L'];
-    const right = this.bones['UpperArm.R'];
-    if (left) rotateWorld(left, new THREE.Quaternion().setFromAxisAngle(fwd, -1.32));
-    if (right) rotateWorld(right, new THREE.Quaternion().setFromAxisAngle(fwd, 1.32));
-    for (const k of ['LowerArm.L', 'LowerArm.R']) {
-      const b = this.bones[k];
-      if (b) rotateWorld(b, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.25));
+    // braccia giù lungo i fianchi, un filo staccate dal corpo e con i gomiti appena piegati.
+    // Si misura dove puntano davvero le ossa (posa a T o ad A, qualunque sia) e le si porta nella direzione voluta:
+    // così le mani non finiscono mai davanti al corpo, incrociate.
+    for (const [side, sx] of [['L', 1], ['R', -1]] as const) {
+      const upper = this.bones[`UpperArm.${side}`];
+      const lower = this.bones[`LowerArm.${side}`];
+      const hand = this.bones[`Palm.${side}`];
+      if (!upper || !lower) continue;
+      // il modello guarda verso +z: la sua sinistra è +x
+      aimBone(upper, lower, new THREE.Vector3(sx * 0.17, -1, -0.02));
+      if (hand) aimBone(lower, hand, new THREE.Vector3(sx * 0.1, -1, 0.2));
     }
     // dita leggermente chiuse
     h.updateMatrixWorld(true);

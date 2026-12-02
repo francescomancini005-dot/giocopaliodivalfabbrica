@@ -194,6 +194,7 @@ export class Rider {
   private backBones: [THREE.Bone, THREE.Bone] | null = null;
   private backRest = { y: 0, pitch: 0 };
   private lean = 0; // inclinazione in avanti del busto (cresce con la velocità)
+  private prep = 0; // concentrazione prima del colpo: busto raccolto in avanti (0…1)
   private bank = 0; // inclinazione in curva
   private bankTarget = 0;
   private thrustT = 0; // colpo di lancia in corso (1 → 0)
@@ -847,7 +848,7 @@ export class Rider {
     const e = k * k * (3 - 2 * k); // arco morbido
     // in giro: mano più bassa e vicina al corpo, lancia alta in diagonale (punta in alto a sinistra)
     const carryPos = _v1.set(-0.17, 0.3, 0.16);
-    this.lance.position.copy(carryPos).lerp(this.grip, e).add(_v3.set(-0.3 * this.reach, 0.04 * this.reach + 0.02 * thrust, 0.38 * this.reach + 0.28 * thrust));
+    this.lance.position.copy(carryPos).lerp(this.grip, e).add(_v3.set(-0.3 * this.reach, 0.04 * this.reach + 0.02 * thrust, 0.38 * this.reach + 0.36 * thrust));
     this.seat.updateMatrixWorld(true);
     const bob = Math.sin(this.gaitPhase * Math.PI * 2) * 0.03 * (1 - e);
     _q1.setFromEuler(new THREE.Euler(-1.02 + bob, 0.95, 0, 'YXZ'));
@@ -1168,6 +1169,8 @@ export class Rider {
     // busto: più chino in avanti quando si va forte
     this.lean += (Math.min(1, speed / 14) * 0.32 - this.lean) * k;
     this.thrustT = Math.max(0, this.thrustT - gdt * 2.2);
+    // mentre prende la mira il cavaliere si raccoglie in avanti; dopo il colpo si raddrizza
+    this.prep += ((this.aimTarget && this.thrustT === 0 ? 1 : 0) - this.prep) * Math.min(1, gdt * (this.aimTarget ? 3 : 2));
     // la lancia scende (o risale) con un movimento di circa mezzo secondo
     this.lower += (this.lowerTarget - this.lower) * Math.min(1, gdt * 3.2);
     this.reach += (this.reachTarget - this.reach) * Math.min(1, gdt * 7);
@@ -1206,7 +1209,10 @@ export class Rider {
     const sk = this.sitK;
     const torso = this.real ? this.bones.Spine : this.bones.Torso;
     // seduto e disperato: busto piegato in avanti, testa bassa che dondola
-    if (torso) rotateWorld(torso, new THREE.Quaternion().setFromAxisAngle(right, base + this.lean * (1 - sk) + absorb + sk * 0.5 + this.reach * 0.15));
+    // colpo: affondo in avanti con il busto, poi un piccolo rinculo all'indietro
+    const tp = 1 - this.thrustT;
+    const lunge = this.thrustT > 0 ? Math.sin(Math.min(1, tp * 1.6) * Math.PI) * 0.2 - (tp > 0.62 ? Math.sin(((tp - 0.62) / 0.38) * Math.PI) * 0.06 : 0) : 0;
+    if (torso) rotateWorld(torso, new THREE.Quaternion().setFromAxisAngle(right, base + this.lean * (1 - sk) + absorb + sk * 0.5 + this.reach * 0.15 + (this.prep * 0.1 + lunge) * (1 - sk)));
     if (torso && this.reach > 0.01) {
       // ruotando attorno all'asse "avanti" della sella il busto si inclina verso destra
       const fwdAx = new THREE.Vector3(0, 0, 1).applyQuaternion(seatQ);

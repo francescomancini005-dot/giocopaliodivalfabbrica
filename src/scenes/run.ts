@@ -25,6 +25,7 @@ import { L, LANE_IN, R, RAIL_OUT, S_LINE, S_RINGS, S_SAR, distToCurve, stadiumPa
 import { MOUSE_FOLLOW, MOUSE_WOBBLE, mouseTargetCm } from '../three/mouseaim';
 import { acquireRider, releaseRider, type Rider } from '../three/rider';
 import { acquirePerson, releasePerson, type FieldPerson } from '../three/people';
+import { IMPACT_DUR, impactScale, impactView } from '../three/impactcam';
 import { RING_OFFSET, RING_VIS, SAR_DISK_OFFSET, SAR_DISK_VIS, trackPos } from '../three/world';
 import { COL, H, SANS, W, drawEdgeWarning, drawFlagCount, drawPenaltyPopup, hudBar, drawButton, drawShield, parchment, pressButtons, text, type Button } from '../ui';
 
@@ -35,6 +36,16 @@ const VBRAKE = 5;
 const VCURVE = 15; // velocità di riferimento per la curva: tenuta alta, a galoppo pieno la curva si prende
 const ACC = 3.4;
 const SHOT_ZONE = { ring: 7, saracino: 8 }; // metri prima del bersaglio da cui la lancia ci arriva
+/**
+ * Anelli sempre più difficili: le misure restano quelle del regolamento (7, 6, 5 cm), ma il primo
+ * ha il mirino più fermo, una zona di colpo più lunga e un filo di tolleranza in più; il terzo il contrario.
+ */
+const RING_FEEL = [
+  { wobble: 0.75, zone: 1.3, tol: 0.25 },
+  { wobble: 1, zone: 1, tol: 0 },
+  { wobble: 1.22, zone: 0.82, tol: -0.1 },
+];
+const ringFeel = (t: Target) => (t.kind === 'ring' ? RING_FEEL[t.ring] : RING_FEEL[1]);
 const PRE_TIME = 30; // secondi per superare la linea del Saracino: poi il tempo parte comunque
 const DEC = 2.6;
 const BRAKE = 5.5;
@@ -154,6 +165,8 @@ export class RunScene implements Scene {
   private sarHitWorld: THREE.Vector3 | null = null;
   private replay: Playback<Frame> | null = null;
   private replayT = 0;
+  /** Il colpo si rivede da tre angolazioni: 0 di lato, 1 dal bersaglio, 2 dall'alto. */
+  private replayPass = 0;
   private replayHit = 0;
   private replaySaved: { d: number; o: number; v: number; latV: number; px: number; pz: number; hd: number } | null = null;
   private doneT = 0;
@@ -342,6 +355,7 @@ export class RunScene implements Scene {
     }
 
     if (this.phase === 'run') {
+      this.game.world.fxScale = 1;
       this.advance(dt, true);
       const next = this.nextTarget();
       if (next && !this.dq && this.d >= next.d - AIM_WINDOW) this.startAim(next);
@@ -349,7 +363,10 @@ export class RunScene implements Scene {
       const a = this.aim;
       a.t += dt;
       // al Saracino il rallentatore è più marcato
-      this.advance(dt * (a.target.kind === 'saracino' ? SLOWMO * 0.75 : SLOWMO), false);
+      if (this.impactT >= 0 && this.impactT < IMPACT_DUR) this.impactT += dt;
+      const ts = (a.target.kind === 'saracino' ? SLOWMO * 0.75 : SLOWMO) * impactScale(this.impactT);
+      this.game.world.fxScale = ts;
+      this.advance(dt * ts, false);
       if (!a.resolved) {
         // il mirino segue il ritmo del galoppo; W trattiene il respiro
         const c = readControls();
@@ -397,6 +414,7 @@ export class RunScene implements Scene {
         }
       }
     } else if (this.phase === 'done' || this.phase === 'disk') {
+      this.game.world.fxScale = 1;
       this.doneT += dt;
       this.v = Math.max(0, this.v - 5 * dt);
       this.advance(dt, false);
@@ -413,6 +431,10 @@ export class RunScene implements Scene {
   }
 
   private lastGdt = 0;
+  // primo piano del colpo (secondi dall'impatto; −1 = nessuno)
+  private impactT = -1;
+  private impactHit = false;
+  private camCut = false;
 
   private advance(gdt: number, control: boolean): void {
     this.lastGdt = gdt;
@@ -641,21 +663,29 @@ export class RunScene implements Scene {
       pos.set(p.x + Math.cos(a) * 7, 3, p.z + Math.sin(a) * 7);
       look.set(p.x, 1.4, p.z);
       fov = 50;
+    } else if (this.aim && this.impactT >= 0 && this.impactT < IMPACT_DUR) {
+      fov = impactView(this.targetCenter(this.aim.target), p, fx, fz, this.impactT, this.impactHit, pos, look);
     } else if (this.aim) {
       const target = this.targetCenter(this.aim.target);
       const side = this.aim.target.kind === 'ring' ? 1 : -1;
       const rx = -fz * side;
       const rz = fx * side;
-      // sopra la spalla opposta alla lancia, zoom sul bersaglio
-      pos.set(p.x - fx * 3.2 - rx * 1.2, 3.35, p.z - fz * 3.2 - rz * 1.2);
+      // sopra la spalla opposta alla lancia, zoom sul bersaglio; ci si avvicina man mano che il bersaglio arriva
+      const prog = Math.max(0, Math.min(1, 1 - (this.aim.target.d - this.d) / AIM_WINDOW));
+      const back = 3.2 - prog * 0.9;
+      pos.set(p.x - fx * back - rx * 1.2, 3.35 - prog * 0.25, p.z - fz * back - rz * 1.2);
       look.copy(target);
-      fov = 34;
+      fov = 34 - prog * 5;
     } else {
       pos.set(p.x - fx * 5.2, 2.9, p.z - fz * 5.2);
       look.set(p.x + fx * 8, 1.6, p.z + fz * 8);
     }
-    const k = this.camInit ? 1 - Math.exp(-dt * (this.aim ? 6 : 4.5)) : 1;
+    // dopo il primo piano si torna dietro il cavaliere più dolcemente
+    const back = this.impactT >= IMPACT_DUR && this.impactT < IMPACT_DUR + 1.2;
+    const k = this.camInit && !this.camCut ? 1 - Math.exp(-dt * (back ? 2.6 : this.aim ? 6 : 4.5)) : 1;
     this.camInit = true;
+    this.camCut = false;
+    if (this.impactT >= IMPACT_DUR) this.impactT += dt;
     this.camPos.lerp(pos, k);
     this.camLook.lerp(look, k);
     cam.position.copy(this.camPos);
@@ -700,13 +730,13 @@ export class RunScene implements Scene {
       t: 0,
       feel: new AimFeel(),
       kx: 0,
-      zone: SHOT_ZONE[t.kind] * diff().zone,
+      zone: SHOT_ZONE[t.kind] * diff().zone * ringFeel(t).zone,
       w1,
       w2: w1 * 1.43,
       p1: Math.random() * Math.PI * 2,
       p2: Math.random() * Math.PI * 2,
       // Saracino: il mirino parte già verso il bordo esterno (il 60) e trema un po' meno
-      amp: isRing ? 3.2 + Math.max(0, this.v - 11) * 0.35 : 8.1,
+      amp: isRing ? (3.2 + Math.max(0, this.v - 11) * 0.35) * ringFeel(t).wobble : 8.1,
       cx: (isRing ? 0 : 9) + shift,
       shift,
       mouse: false,
@@ -719,11 +749,12 @@ export class RunScene implements Scene {
       resultText: '',
       resultT: 0,
       label: isRing
-        ? `Anello da ${RING_SPECS[t.ring].diamCm} cm · ${RING_SPECS[t.ring].points} punti`
+        ? `Anello da ${RING_SPECS[t.ring].diamCm} cm · ${RING_SPECS[t.ring].points} punti${['  · il più facile', '', '  · il più difficile'][t.ring]}`
         : 'Il Saracino · il bordo esterno vale 60',
     };
     if (Math.abs(err) > 0.8) this.say(err > 0 ? 'Troppo largo!' : 'Troppo stretto!', '#ffb36b');
     this.phase = 'aim';
+    this.impactT = -1;
     this.game.world.setGuide(null);
   }
 
@@ -735,11 +766,14 @@ export class RunScene implements Scene {
     let points = 0;
     if (a.target.kind === 'ring') {
       const spec = RING_SPECS[a.target.ring];
-      a.hit = !timeout && Math.hypot(a.tipX, a.tipY) <= spec.diamCm / 2 - 0.2 + diff().tol;
+      a.hit = !timeout && Math.hypot(a.tipX, a.tipY) <= spec.diamCm / 2 - 0.2 + diff().tol + ringFeel(a.target).tol;
       this.rings[a.target.ring] = a.hit;
       points = a.hit ? spec.points : 0;
-      if (a.hit) w.rings[a.target.ring].visible = false;
-      a.resultText = timeout ? 'Troppo tardi!' : a.hit ? `PRESO! +${points}` : 'Mancato!';
+      if (a.hit) w.launchRing(a.target.ring, Math.cos(this.hd), Math.sin(this.hd));
+      // scritta in base a quanto si è vicini al centro
+      const rr = Math.hypot(a.tipX, a.tipY) / (spec.diamCm / 2);
+      const how = rr < 0.3 ? 'CENTRO PERFETTO!' : rr < 0.75 ? 'PRESO!' : 'Di striscio…';
+      a.resultText = timeout ? 'Troppo tardi!' : a.hit ? `${how} +${points}` : rr < 1.35 ? 'Per un soffio!' : 'Mancato!';
     } else {
       points = timeout ? 0 : saracinoPoints(a.tipX, a.tipY);
       a.hit = points > 0;
@@ -750,10 +784,19 @@ export class RunScene implements Scene {
         if (Math.hypot(a.tipX, a.tipY) <= 15) w.markSaracino(this.sarHitWorld);
         this.pendingEv |= EV_THRUST | (a.hit ? EV_HIT | EV_CHEER : 0);
       }
-      if (a.hit) w.spinSaracino();
+      if (a.hit) {
+        w.spinSaracino();
+        if (this.sarHitWorld) w.splinters(this.sarHitWorld, Math.cos(this.hd), Math.sin(this.hd), points >= 25 ? 16 : 10);
+      }
       a.resultText = timeout ? 'Troppo tardi!' : a.hit ? `${points} PUNTI!` : 'Disco mancato!';
     }
-    if (!timeout) this.rider.thrust();
+    if (!timeout) {
+      this.rider.thrust();
+      // primo piano: il tempo quasi si ferma e la telecamera taglia di lato sul bersaglio
+      this.impactT = 0;
+      this.impactHit = a.hit;
+      this.camCut = true;
+    }
     if (a.hit) {
       this.game.sfx.hit();
       this.rider.cheer();
@@ -821,6 +864,7 @@ export class RunScene implements Scene {
     this.replay = new Playback(this.rec.frames);
     this.replayHit = Math.max(0, this.replay.timeOf(EV_THRUST));
     this.replayT = 0;
+    this.replayPass = 0;
     this.replaySaved = { d: this.d, o: this.o, v: this.v, latV: this.latV, px: this.px, pz: this.pz, hd: this.hd };
     this.phase = 'replay';
     this.game.world.resetSaracino();
@@ -832,7 +876,7 @@ export class RunScene implements Scene {
 
   /** Velocità del replay: normale, poi rallentatore spinto sul colpo, poi metà velocità. */
   private replaySpeed(t: number): number {
-    if (t < this.replayHit - 0.2) return 1;
+    if (t < this.replayHit - 0.2) return this.replayPass > 0 ? 0.5 : 1;
     if (t < this.replayHit + 0.12) return 0.12;
     return 0.5;
   }
@@ -840,8 +884,16 @@ export class RunScene implements Scene {
   private updateReplay(dt: number): void {
     const pb = this.replay!;
     this.replayT += dt;
+    // dopo il colpo si torna un attimo indietro e lo si rivede da un'altra angolazione
+    if (this.replayPass < 2 && pb.t >= this.replayHit + 0.4) {
+      this.replayPass++;
+      pb.seek(this.replayHit - (this.replayPass === 1 ? 0.8 : 0.6));
+      this.game.world.resetSaracino();
+      this.game.world.showSaracinoMark(false);
+      this.camInit = false;
+    }
     const ev = pb.advance(dt * this.replaySpeed(pb.t));
-    for (const f of pb.crossed) for (const [i, dx, dz] of f.flags ?? []) this.game.world.flagKnock('track', i, dx, dz);
+    if (this.replayPass === 0) for (const f of pb.crossed) for (const [i, dx, dz] of f.flags ?? []) this.game.world.flagKnock('track', i, dx, dz);
     const { a, b, f } = pb.sample();
     this.d = lerp(a.d, b.d, f);
     this.o = lerp(a.o, b.o, f);
@@ -888,16 +940,28 @@ export class RunScene implements Scene {
     const pos = new THREE.Vector3();
     const look = new THREE.Vector3();
     let fov = 45;
-    if (pb.t < this.replayHit - 0.2) {
+    const h = trackPos(this.sAt(this.targets[0].d), 0).h;
+    const hx = Math.cos(h);
+    const hz = Math.sin(h);
+    // lato del Saracino rispetto alla corsa (+1 a destra del cavaliere)
+    const sside = Math.sign((disk.x - p.x) * rx + (disk.z - p.z) * rz) || -1;
+    if (this.replayPass === 1 && pb.t < this.replayHit + 0.4) {
+      // dal bersaglio: dietro il disco, si vede il cavaliere arrivare con la lancia puntata
+      pos.set(disk.x + hx * 3.4 + -hz * sside * 0.9, disk.y + 0.25, disk.z + hz * 3.4 + hx * sside * 0.9);
+      look.set(p.x * 0.7 + disk.x * 0.3, 1.9, p.z * 0.7 + disk.z * 0.3);
+      fov = 40;
+    } else if (this.replayPass === 2 && pb.t < this.replayHit + 0.4) {
+      // dall'alto: traiettoria della lancia e punto colpito
+      pos.set((p.x + disk.x) / 2 - hx * 2.5, 7.5, (p.z + disk.z) / 2 - hz * 2.5);
+      look.set(disk.x * 0.6 + p.x * 0.4, 1.2, disk.z * 0.6 + p.z * 0.4);
+      fov = 46;
+    } else if (pb.t < this.replayHit - 0.2) {
       // di lato, dalla parte opposta al Saracino: si vede il cavallo arrivare
       pos.set(p.x + rx * 7 + fx * 3, 2.1, p.z + rz * 7 + fz * 3);
       look.set(p.x + fx * 2, 1.5, p.z + fz * 2);
       fov = 50;
     } else if (pb.t < this.replayHit + 0.12) {
       // ravvicinata sul disco: la lancia che arriva
-      const h = trackPos(this.sAt(this.targets[0].d), 0).h;
-      const hx = Math.cos(h);
-      const hz = Math.sin(h);
       pos.set(disk.x + hx * 2.4 - hz * 1.1, disk.y + 0.35, disk.z + hz * 2.4 + hx * 1.1);
       look.set(disk.x - hx * 0.6, disk.y - 0.05, disk.z - hz * 0.6);
       fov = 38;
@@ -1034,7 +1098,7 @@ export class RunScene implements Scene {
     g.beginPath();
     g.arc(30, 22, 8, 0, Math.PI * 2);
     g.fill();
-    text(g, 'REPLAY · il colpo al Saracino', 48, 29, 20, { color: '#fff', weight: 'bold', font: SANS });
+    text(g, `REPLAY · il colpo al Saracino · ${['di lato', 'dal bersaglio', "dall'alto"][this.replayPass]}`, 48, 29, 20, { color: '#fff', weight: 'bold', font: SANS });
     text(g, input.touchUI ? 'Tocca per saltare' : 'Clic o SPAZIO per saltare', W - 16, H - 16, 15, { color: '#cbb994', align: 'right', font: SANS });
     const slow = this.replaySpeed(this.replay!.t) < 0.2;
     if (slow) text(g, 'RALLENTATORE', W / 2, H - 16, 18, { color: COL.gold, align: 'center', weight: 'bold', font: SANS });

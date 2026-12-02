@@ -115,6 +115,12 @@ export class World {
   private cheer = 0;
   private t = 0;
   private dust: Dust[] = [];
+  /** Pezzi che volano via al colpo (anello sfilato, schegge del bersaglio). */
+  private debris: { m: THREE.Object3D; vel: THREE.Vector3; spin: THREE.Vector3; life: number; ground: number }[] = [];
+  /** Scala del tempo per i pezzi in volo (le scene la abbassano durante il rallentatore). */
+  fxScale = 1;
+  private splinterGeo = new THREE.BoxGeometry(0.035, 0.012, 0.11);
+  private splinterMat = new THREE.MeshStandardMaterial({ color: 0xc9a46a, roughness: 0.8 });
   /** Distanza di messa a fuoco per la sfocatura al rallentatore (null = niente sfocatura). */
   focus: number | null = null;
   private sun!: THREE.DirectionalLight;
@@ -633,6 +639,52 @@ export class World {
     this.finalDisks.forEach((d) => (d.visible = true));
     this.stalls.forEach((st) => st.reset());
     this.rings.forEach((r) => (r.visible = true));
+    this.clearDebris();
+  }
+
+  private clearDebris(): void {
+    for (const d of this.debris) d.m.removeFromParent();
+    this.debris.length = 0;
+  }
+
+  /** L'anello sfilato dalla lancia vola via in avanti, girando, e cade sulla sabbia. */
+  launchRing(i: number, fx: number, fz: number): void {
+    const r = this.rings[i];
+    if (!r) return;
+    r.updateMatrixWorld(true);
+    const fly = r.clone();
+    fly.matrixAutoUpdate = true;
+    r.matrixWorld.decompose(fly.position, fly.quaternion, fly.scale);
+    fly.visible = true;
+    r.visible = false;
+    this.scene.add(fly);
+    const sp = 5 + Math.random() * 1.5;
+    this.debris.push({
+      m: fly,
+      vel: new THREE.Vector3(fx * sp, 2.2 + Math.random() * 0.8, fz * sp),
+      spin: new THREE.Vector3(9 + Math.random() * 5, 2, 4),
+      life: 4,
+      ground: 0.03,
+    });
+  }
+
+  /** Schegge di legno che saltano dal punto colpito. */
+  splinters(at: THREE.Vector3, fx: number, fz: number, n = 12): void {
+    for (let k = 0; k < n; k++) {
+      const m = new THREE.Mesh(this.splinterGeo, this.splinterMat);
+      m.position.copy(at);
+      m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      m.scale.setScalar(0.6 + Math.random() * 0.9);
+      this.scene.add(m);
+      const sp = 1.5 + Math.random() * 3;
+      this.debris.push({
+        m,
+        vel: new THREE.Vector3(fx * sp + (Math.random() - 0.5) * 3, 1 + Math.random() * 2.5, fz * sp + (Math.random() - 0.5) * 3),
+        spin: new THREE.Vector3(Math.random() * 20 - 10, Math.random() * 20 - 10, Math.random() * 20 - 10),
+        life: 2.2,
+        ground: 0.01,
+      });
+    }
   }
 
   resetFlags(): void {
@@ -826,6 +878,30 @@ export class World {
     }
     this.dustPoints.geometry.setDrawRange(0, i);
     arr.needsUpdate = true;
+    // pezzi in volo
+    const fdt = dt * this.fxScale;
+    for (const d of this.debris) {
+      d.life -= fdt;
+      if (d.m.position.y > d.ground) {
+        d.vel.y -= 9.81 * fdt;
+        d.m.position.addScaledVector(d.vel, fdt);
+        d.m.rotation.x += d.spin.x * fdt;
+        d.m.rotation.y += d.spin.y * fdt;
+        d.m.rotation.z += d.spin.z * fdt;
+        if (d.m.position.y <= d.ground) {
+          // a terra: si posa piatto e resta lì
+          d.m.position.y = d.ground;
+          if (d.ground > 0.02) d.m.rotation.set(Math.PI / 2, 0, d.m.rotation.z); // anello sdraiato
+          else d.m.rotation.set(0, d.m.rotation.y, 0); // scheggia piatta
+        }
+      }
+    }
+    // le schegge spariscono dopo un po' (l'anello resta a terra fino alla prossima prova)
+    this.debris = this.debris.filter((d) => {
+      if (d.life > 0 || d.ground > 0.02) return true;
+      d.m.removeFromParent();
+      return false;
+    });
   }
 
   /** Telecamera che gira lentamente sopra il campo (menu). */

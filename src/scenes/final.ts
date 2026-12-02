@@ -10,6 +10,7 @@ import { CALM, drawWind, groundFactor, windDrift, type Conditions } from '../con
 import { diff } from '../difficulty';
 import { HORSES, Stamina, lapFactor, type HorseStats } from '../horses';
 import { EV_RIVAL_THRUST, EV_THRUST, Playback, Recorder, lerp, type BaseFrame } from '../replay';
+import { IMPACT_DUR, impactScale, impactView } from '../three/impactcam';
 import { DIAG, FINAL_LEN, FINAL_PATH, LANE_HALF, RAIL_HALF, finalPoint, finalProject } from '../finalpath';
 import type { Game, Scene } from '../game';
 import { drawTouchControls, input, isShotTap, readControls } from '../input';
@@ -157,6 +158,10 @@ export class FinalScene implements Scene {
   /** Il rivale perde l'appoggio e cade nella sbandata (deciso all'inizio della prova). */
   private aiFalls = false;
   private aiFallen = false;
+  // primo piano del colpo (secondi dall'impatto; −1 = nessuno)
+  private impactT = -1;
+  private impactHit = false;
+  private camCut = false;
 
   /** practice = allenamento: a fine sfida si torna al menu e non conta nell'albo d'oro. */
   constructor(private readonly game: Game, me: RioneId, rival: RioneId, private readonly practice = false) {
@@ -230,6 +235,8 @@ export class FinalScene implements Scene {
     }
     this.aiFallen = false;
     this.rivalRider.resetFall();
+    this.impactT = -1;
+    this.game.world.fxScale = 1;
     this.stamina = new Stamina(this.horse);
     this.rec.clear();
     this.rec.on = true;
@@ -696,7 +703,9 @@ export class FinalScene implements Scene {
       }
     }
     if (this.phase === 'run' || this.phase === 'outcome') {
-      const gdt = this.aim ? dt * (this.aim.reach && !this.aim.resolved ? SLOWMO_REACH : SLOWMO) : dt;
+      if (this.impactT >= 0 && this.impactT < IMPACT_DUR) this.impactT += dt;
+      const gdt = (this.aim ? dt * (this.aim.reach && !this.aim.resolved ? SLOWMO_REACH : SLOWMO) : dt) * impactScale(this.impactT);
+      this.game.world.fxScale = gdt / Math.max(1e-4, dt);
       this.lastGdt = gdt;
       this.t += gdt;
       this.movePlayer(gdt, this.phase === 'run' && !this.aim && this.holdT === 0);
@@ -976,15 +985,21 @@ export class FinalScene implements Scene {
     // allungati la presa è più incerta
     const tol = DISK_CM / 2 - (a.reach ? 0.45 : 0.2) + diff().tol;
     a.hit = !timeout && Math.hypot(a.tipX, a.tipY) <= tol;
-    a.resultText = timeout ? 'Troppo tardi!' : a.hit ? (far ? 'COLPITO DI ALLUNGO!' : 'COLPITO!') : 'Mancato!';
+    const rr = Math.hypot(a.tipX, a.tipY) / (DISK_CM / 2);
+    const how = rr < 0.3 ? 'CENTRO PERFETTO!' : rr < 0.75 ? 'COLPITO!' : 'COLPITO DI STRISCIO!';
+    a.resultText = timeout ? 'Troppo tardi!' : a.hit ? (far ? 'COLPITO DI ALLUNGO!' : how) : rr < 1.35 ? 'Per un soffio!' : 'Mancato!';
     this.meRider.setReach(false);
     if (!timeout) {
+      this.impactT = 0;
+      this.impactHit = a.hit;
+      this.camCut = true;
       this.meRider.thrust();
       this.pendingEv |= EV_THRUST;
     }
     if (a.hit) {
       this.myHitAt = this.t;
       this.game.sfx.hit();
+      this.game.world.splinters(this.tipWorld(a), Math.cos(this.mh), Math.sin(this.mh), 10);
     } else {
       this.game.sfx.miss();
     }
@@ -1197,18 +1212,25 @@ export class FinalScene implements Scene {
       pos.set(Math.cos(a) * 16, 6.5, Math.sin(a) * 16);
       look.set(0, 1.8, 0);
       fov = 50;
+    } else if (this.aim && this.impactT >= 0 && this.impactT < IMPACT_DUR) {
+      fov = impactView(this.game.world.finalDisks[0].getWorldPosition(new THREE.Vector3()), p, fx, fz, this.impactT, this.impactHit, pos, look);
     } else if (this.aim) {
       const target = this.game.world.finalDisks[0].getWorldPosition(new THREE.Vector3());
-      // lancia a destra: telecamera sopra la spalla sinistra, zoom sul dischetto a destra
-      pos.set(p.x - fx * 3.2 + fz * 1.2, 3.35, p.z - fz * 3.2 - fx * 1.2);
+      // lancia a destra: telecamera sopra la spalla sinistra, zoom sul dischetto a destra; ci si avvicina man mano
+      const prog = Math.max(0, Math.min(1, 1 - (FINAL_PATH.targetD - this.d) / REACH_WINDOW));
+      const back = 3.2 - prog * 0.9;
+      pos.set(p.x - fx * back + fz * 1.2, 3.35 - prog * 0.25, p.z - fz * back - fx * 1.2);
       look.copy(target);
-      fov = 34;
+      fov = 34 - prog * 5;
     } else {
       pos.set(p.x - fx * 5.2, 2.9, p.z - fz * 5.2);
       look.set(p.x + fx * 8, 1.6, p.z + fz * 8);
     }
-    const k = this.camInit ? 1 - Math.exp(-dt * (this.aim ? 6 : 4.5)) : 1;
+    const back = this.impactT >= IMPACT_DUR && this.impactT < IMPACT_DUR + 1.2;
+    const k = this.camInit && !this.camCut ? 1 - Math.exp(-dt * (back ? 2.6 : this.aim ? 6 : 4.5)) : 1;
     this.camInit = true;
+    this.camCut = false;
+    if (this.impactT >= IMPACT_DUR) this.impactT += dt;
     this.camPos.lerp(pos, k);
     this.camLook.lerp(look, k);
     cam.position.copy(this.camPos);
