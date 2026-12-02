@@ -53,7 +53,14 @@ Gioco in 3D con la telecamera alle spalle del cavaliere. Tutto parte da un solo 
 - I primi due rioni vanno allo **Scontro Diretto**: escono dalle gabbie in diagonale verso l'esterno, fanno ognuno il giro della propria metà del campo (in senso orario) e tornano al centro con il bersaglio sulla **destra**: si colpisce a destra, senza incrociare, e le traiettorie non si incrociano mai. Chi colpisce per primo vince la prova; colpo contemporaneo o bersaglio mancato da entrambi = 0 a 0 e si ripete. Vince chi arriva a 2.
 
 ## Gioco in 2
-Nel menu, in alto a destra, **Giocatori: 2**. Ognuno sceglie il suo rione: si tocca un drappo e la scelta passa all'altro giocatore (con il controller: ◀ ▶ cambia rione, △ cambia giocatore). Il terzo rione lo guida il computer. Nel Palio completo i giocatori corrono a turno la propria tornata ("Giocatore 2 · Osteria: in sella!") e la classifica segna G1 e G2. Allo Scontro Diretto va chi è tra i primi due; se ci arrivano entrambi, per ora gioca il primo in classifica contro il computer (lo schermo diviso è la prossima fase).
+Nel menu, in alto a destra, **Giocatori: 2**. Ognuno sceglie il suo rione: si tocca un drappo e la scelta passa all'altro giocatore (con il controller: ◀ ▶ cambia rione, △ cambia giocatore). Il terzo rione lo guida il computer. Nel Palio completo i giocatori corrono a turno la propria tornata ("Giocatore 2 · Osteria: in sella!") e la classifica segna G1 e G2. Allo Scontro Diretto va chi è tra i primi due. Se ci arrivano **entrambi** lo schermo si divide in verticale: a sinistra il Giocatore 1, a destra il Giocatore 2, ognuno con la sua visuale, la sua mira e la sua lente MIRA. In modalità 2 giocatori anche l'allenamento "Scontro Diretto" è a schermo diviso.
+
+Comandi nello Scontro in 2 (si assegnano da soli):
+- **due controller**: uno per giocatore (✕ entra in gabbia, R2 sprona, levetta gira, L2 + levetta mira, □ colpisce, R1 allunga);
+- **un controller**: il Giocatore 1 usa la tastiera (W A S D, Spazio, E), il Giocatore 2 il controller;
+- **nessun controller**: Giocatore 1 con W A S D · Spazio (gabbia e colpo) · E (allunga), Giocatore 2 con le frecce · Invio · Shift destro.
+
+Mentre uno mira, solo il suo tempo scorre al rallentatore: il verdetto confronta i tempi di gara dei due colpi, quindi resta giusto. Nello schermo diviso la grafica rinuncia agli effetti a schermo intero (le due inquadrature pesano il doppio).
 
 ## Con il controller PlayStation (PC)
 Collega il controller (PS4 o PS5, con il cavo o in Bluetooth) e apri il gioco: in alto a sinistra nel menu compare "Controller collegato". Meglio con Chrome o Edge.

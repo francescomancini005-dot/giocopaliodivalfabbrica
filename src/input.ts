@@ -1,6 +1,17 @@
 // Stato dei comandi: tastiera (WASD / frecce) e pulsanti a schermo per il telefono.
 import { COL, SANS, text } from './ui';
 
+/** Stato di un controller: levetta sinistra, grilletti analogici, ○ e R1. */
+export interface PadState {
+  connected: boolean;
+  lx: number;
+  ly: number;
+  l2: number;
+  r2: number;
+  circle: boolean;
+  r1: boolean;
+}
+
 export const input = {
   keys: new Set<string>(),
   pointers: new Map<number, { x: number; y: number }>(),
@@ -12,7 +23,9 @@ export const input = {
   /** true quando la scena accetta il joystick (corse e sfide). */
   joyEnabled: false,
   /** Controller (PlayStation o simili): levetta sinistra, grilletti analogici, ○ e R1. */
-  pad: { connected: false, lx: 0, ly: 0, l2: 0, r2: 0, circle: false, r1: false },
+  pad: { connected: false, lx: 0, ly: 0, l2: 0, r2: 0, circle: false, r1: false } as PadState,
+  /** Ogni controller collegato, in ordine (Scontro in 2: uno per giocatore). */
+  pads: [] as PadState[],
   /** true quando l'ultimo comando è arrivato dal controller (per mostrare i tasti giusti). */
   padActive: false,
 };
@@ -234,4 +247,43 @@ function drawHitButton(g: CanvasRenderingContext2D, pressed: boolean, ready: boo
   g.fill();
   text(g, 'COLPISCI', b.x, b.y + 18, 17, { color: '#2a1a08', align: 'center', baseline: 'middle', weight: '700', font: SANS, spacing: 1 });
   g.restore();
+}
+
+/**
+ * Da dove arrivano i comandi di un giocatore nello Scontro in 2:
+ * un controller (indice), oppure metà tastiera ('wasd' = W A S D · Spazio · E, 'arrows' = frecce · Invio · Shift destro).
+ */
+export type ControlSource = number | 'wasd' | 'arrows';
+
+export interface PlayerControls extends Controls {
+  /** Mira con la levetta (L2 tenuto), in −1…1; null = non si mira con la levetta. */
+  aim: { x: number; y: number } | null;
+}
+
+export function controlsFor(src: ControlSource): PlayerControls {
+  if (typeof src === 'number') {
+    const p = input.pads[src];
+    if (!p) return { spur: false, brake: false, steer: 0, reach: false, aim: null };
+    const aiming = p.l2 >= 0.3;
+    return {
+      spur: p.r2 > 0.25,
+      brake: p.circle,
+      steer: aiming ? 0 : Math.max(-1, Math.min(1, p.lx * 1.2)),
+      reach: p.r1,
+      aim: aiming ? { x: p.lx, y: p.ly } : null,
+    };
+  }
+  const [up, down, left, right, reach] = src === 'wasd' ? ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyE'] : ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftRight'];
+  return {
+    spur: key(up),
+    brake: key(down),
+    steer: (key(right) ? 1 : 0) - (key(left) ? 1 : 0),
+    reach: key(reach),
+    aim: null,
+  };
+}
+
+/** Il tasto "azione" (entra in gabbia, colpisci) della metà tastiera. */
+export function actionKeyFor(src: 'wasd' | 'arrows'): string {
+  return src === 'wasd' ? 'Space' : 'Enter';
 }

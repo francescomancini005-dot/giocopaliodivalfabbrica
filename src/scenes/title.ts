@@ -7,6 +7,7 @@ import { RIONI, RIONE_IDS } from '../rioni';
 import type { RioneId } from '../rules';
 import { loadAlbo, newTournament } from '../tournament';
 import { COL, H, SANS, W, drawButton, drawShield, ornament, pressButtons, text, type Button } from '../ui';
+import { DuelScene } from './duel';
 import { FinalScene } from './final';
 import { ProvaScene } from './prova';
 import { RunScene } from './run';
@@ -127,7 +128,12 @@ export class TitleScene implements Scene {
   }
 
   private practiceFinal(): void {
-    this.game.tournament = newTournament(this.selected);
+    this.game.tournament = newTournament(this.selected, this.p2);
+    if (this.p2) {
+      // in 2: allenamento allo Scontro tra i due giocatori, a schermo diviso
+      this.game.go(new DuelScene(this.game, this.selected, this.p2, true));
+      return;
+    }
     const others = RIONE_IDS.filter((id) => id !== this.selected);
     const rival = others[Math.floor(Math.random() * others.length)];
     this.game.go(new FinalScene(this.game, this.selected, rival, true));

@@ -8,6 +8,7 @@ import { PROVE, isHuman, playerTag, shuffle, standings, type Tournament } from '
 import { COL, H, SANS, W, drawButton, drawShield, parchment, pressButtons, text, type Button } from '../ui';
 import { drawSaracinoDisk } from '../diskdraw';
 import { EndScene } from './end';
+import { DuelScene } from './duel';
 import { FinalScene } from './final';
 import { ProvaScene } from './prova';
 
@@ -36,8 +37,10 @@ export class StandingsScene implements Scene {
         x: bx, y: 452, w: 320, h: 52, primary: true,
         label: playerIn ? 'Allo Scontro Diretto!' : 'Guarda lo Scontro Diretto',
         onClick: () => {
-          if (playerIn) {
-            // il giocatore (o il primo dei due, se ci sono arrivati entrambi) contro l'altro finalista
+          if (isHuman(t, a) && isHuman(t, b)) {
+            // tutti e due i giocatori: Scontro a schermo diviso (G1 a sinistra, G2 a destra)
+            this.game.go(new DuelScene(this.game, t.players[0], t.players[1]));
+          } else if (playerIn) {
             const me = isHuman(t, a) ? a : b;
             this.game.go(new FinalScene(this.game, me, me === a ? b : a));
           } else {
@@ -97,7 +100,7 @@ export class StandingsScene implements Scene {
     if (this.last && t.players.length > 1) {
       const [a, b2] = standings(t).map((x) => x.id);
       if (isHuman(t, a) && isHuman(t, b2)) {
-        text(g, `Tutti e due allo Scontro! Per ora gioca il Giocatore ${t.players.indexOf(a) + 1}: lo schermo diviso arriva presto`, W / 2, 516, 12, { align: 'center', font: SANS, color: COL.goldDark, weight: 'bold' });
+        text(g, 'Tutti e due allo Scontro: si gioca a schermo diviso!', W / 2, 516, 13, { align: 'center', font: SANS, color: COL.goldDark, weight: 'bold' });
       }
     }
   }

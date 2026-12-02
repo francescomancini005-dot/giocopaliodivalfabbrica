@@ -3,7 +3,7 @@ import { Sfx } from './audio';
 import { assets, loadHeavyAssets } from './assets';
 import { MOBILE, PostFX, applySky, loadQuality, loadTimeOfDay, markRisky, markSafe, saveQuality, saveTimeOfDay, setNotice, type Quality, type TimeOfDay } from './three/graphics';
 import { horseSettings } from './three/rider';
-import { pollPad, type PadButton } from './gamepad';
+import { pollPad, type PadButton, type PadPress } from './gamepad';
 import { input, joyEnd, joyMove, joyStart } from './input';
 import { World } from './three/world';
 import type { Tournament } from './tournament';
@@ -28,9 +28,23 @@ export interface Scene {
   /** true mentre si sta mirando al bersaglio (□ colpisce, ✕ non fa niente). */
   readonly aiming?: boolean;
   /** Altri tasti del controller (△, L1, R1) fuori dalla pausa; true = gestito. */
-  padPress?(k: PadButton): boolean;
+  padPress?(k: PadButton, pad: number): boolean;
+  /**
+   * Schermo diviso: le inquadrature da disegnare, ognuna in un riquadro (frazioni dello schermo, y dall'alto).
+   * null/assente = una sola inquadratura (la telecamera del mondo) a tutto schermo.
+   */
+  views?(): SplitView[] | null;
   /** Croce direzionale del controller: la scena può usarla (es. scegliere il rione); true = gestita. */
   padNav?(dir: 'up' | 'down' | 'left' | 'right', focused: Button | null): boolean;
+}
+
+/** Un riquadro dello schermo diviso. */
+export interface SplitView {
+  camera: THREE.PerspectiveCamera;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 /** Tasti che fanno da "azione" (colpire, confermare). */
@@ -413,12 +427,39 @@ export class Game {
   }
   private sceneT = 0;
   private lastTouchT = -1e9;
+
+  /**
+   * Schermo diviso: ogni riquadro con la sua telecamera, senza effetti a schermo intero.
+   * Le ombre si calcolano una volta sola per fotogramma (servono a tutte e due le inquadrature).
+   */
+  private renderSplit(views: SplitView[]): void {
+    const r = this.renderer;
+    const { w: cw, h: ch } = this.cssSize;
+    const auto = r.shadowMap.autoUpdate;
+    r.shadowMap.autoUpdate = false;
+    r.shadowMap.needsUpdate = true;
+    r.setScissorTest(true);
+    for (const v of views) {
+      const x = Math.round(v.x * cw);
+      const w = Math.round(v.w * cw);
+      const h = Math.round(v.h * ch);
+      const y = Math.round((1 - v.y - v.h) * ch); // WebGL conta dal basso
+      v.camera.aspect = w / Math.max(1, h);
+      v.camera.updateProjectionMatrix();
+      r.setViewport(x, y, w, h);
+      r.setScissor(x, y, w, h);
+      r.render(this.world.scene, v.camera);
+    }
+    r.setScissorTest(false);
+    r.setViewport(0, 0, cw, ch);
+    r.shadowMap.autoUpdate = auto;
+  }
   private padTargets: Button[] = [];
 
   /** Tasti del controller appena premuti: pausa, menu (croce + ✕), colpo (□). */
-  private handlePad(pressed: PadButton[]): void {
-    for (const k of pressed) {
-      if (!this.paused && k !== 'options' && this.scene.padPress?.(k)) continue;
+  private handlePad(pressed: PadPress[]): void {
+    for (const { k, pad } of pressed) {
+      if (!this.paused && k !== 'options' && this.scene.padPress?.(k, pad)) continue;
       if (k === 'options') {
         this.togglePause();
       } else if (k === 'up' || k === 'down' || k === 'left' || k === 'right') {
@@ -518,7 +559,10 @@ export class Game {
     if (this.world) this.sfx.ambience(this.paused ? 0.1 : (this.scene.racing ? 0.45 : 0.2) + this.world.cheerLevel * 0.7);
     if (this.world) {
       this.world.update(this.paused ? 0 : dt);
-      if (this.postfx) {
+      const views = this.scene.views?.() ?? null;
+      if (views) {
+        this.renderSplit(views);
+      } else if (this.postfx) {
         // la sfocatura al rallentatore costa un secondo disegno della scena: solo con grafica Ultra
         this.postfx.setFocus(this.world.focus);
         this.postfx.setSpeed(this.paused ? 0 : this.world.speedFx);

@@ -777,8 +777,9 @@ export class World {
 
   /** Abbatte la bandierina più vicina (in avanti) alla distanza s. Restituisce false se non ce n'è una vicina. */
   /** Contatto del cavallo (in hx, hz, diretto verso fx, fz) con le bandierine del percorso o dello Scontro Diretto. */
-  flagContact(which: 'track' | 'final', s: number, hx: number, hz: number, fx: number, fz: number): FlagContact | null {
-    return which === 'track' ? this.trackFlags.contact(s, L, hx, hz, fx, fz) : this.finalFlags.contact(s, 0, hx, hz, fx, fz);
+  flagContact(which: 'track' | 'final', s: number, hx: number, hz: number, fx: number, fz: number, mirror = false): FlagContact | null {
+    if (which === 'track') return this.trackFlags.contact(s, L, hx, hz, fx, fz);
+    return (mirror ? this.finalFlagsMirror : this.finalFlags).contact(s, 0, hx, hz, fx, fz);
   }
 
   /** Per il replay: rimette in piedi / fa ricadere una bandierina. */
