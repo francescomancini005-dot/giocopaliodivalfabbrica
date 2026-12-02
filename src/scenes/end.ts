@@ -2,7 +2,7 @@
 import type { Game, Scene } from '../game';
 import { RIONI } from '../rioni';
 import type { RioneId } from '../rules';
-import { addToAlbo } from '../tournament';
+import { addToAlbo, isHuman } from '../tournament';
 import { COL, H, SANS, W, drawButton, drawEmblem, drawShield, pressButtons, text, type Button } from '../ui';
 import { TitleScene } from './title';
 
@@ -30,7 +30,7 @@ export class EndScene implements Scene {
   ) {
     const wins = (id: RioneId) => proveWinners.filter((w) => w === id).length;
     this.winner = wins(finalists[0]) >= 2 ? finalists[0] : finalists[1];
-    if (!practice && this.winner === game.tournament?.player) addToAlbo(this.winner);
+    if (!practice && isHuman(game.tournament, this.winner)) addToAlbo(this.winner);
     const r = RIONI[this.winner];
     for (let i = 0; i < 140; i++) {
       this.confetti.push({
@@ -58,7 +58,10 @@ export class EndScene implements Scene {
 
   draw(g: CanvasRenderingContext2D): void {
     const r = RIONI[this.winner];
-    const player = this.game.tournament?.player;
+    const t = this.game.tournament;
+    const two = !this.practice && !!t && t.players.length > 1;
+    const player = two ? undefined : t?.player;
+    const gNum = t ? t.players.indexOf(this.winner) + 1 : 0;
     g.fillStyle = 'rgba(20,12,6,0.35)';
     g.fillRect(0, 0, W, H);
 
@@ -104,11 +107,16 @@ export class EndScene implements Scene {
 
     const headline = this.practice
       ? this.winner === player ? 'Allenamento: hai vinto lo Scontro Diretto!' : `Allenamento: vince ${r.name}`
-      : this.winner === player ? 'HAI VINTO IL PALIO!' : `Il Palio va al Rione ${r.name}`;
+      : two && gNum > 0 ? `VINCE IL GIOCATORE ${gNum}!` : this.winner === player ? 'HAI VINTO IL PALIO!' : `Il Palio va al Rione ${r.name}`;
     text(g, headline, cx, 370, 44, { align: 'center', weight: 'bold', color: '#fff', shadow: true });
     const [a, b] = this.finalists;
     const score = `${RIONI[a].name} ${this.proveWinners.filter((w) => w === a).length} – ${this.proveWinners.filter((w) => w === b).length} ${RIONI[b].name}`;
     text(g, `Scontro Diretto: ${score}`, cx, 408, 20, { align: 'center', color: COL.parchment, shadow: true, font: SANS, weight: 'bold' });
+    if (two && gNum > 0) {
+      text(g, `Il Palio va al Rione ${r.name}`, cx, 440, 18, { align: 'center', color: '#fff2c4', shadow: true, font: SANS, weight: 'bold' });
+    } else if (two && t) {
+      text(g, `${t.players.map((id) => RIONI[id].name).join(' e ')}, sarà per il prossimo anno!`, cx, 440, 18, { align: 'center', color: '#ffd6d6', shadow: true, font: SANS });
+    }
     if (player && player !== this.winner) {
       text(g, `${RIONI[player].name}, sarà per il prossimo anno!`, cx, 440, 18, { align: 'center', color: '#ffd6d6', shadow: true, font: SANS });
     }

@@ -1,6 +1,7 @@
 // Menu principale: scelta del rione e della modalità (Palio completo o allenamento su una sola prova).
 import type * as THREE from 'three';
 import type { Game, Scene } from '../game';
+import type { PadButton } from '../gamepad';
 import { input } from '../input';
 import { RIONI, RIONE_IDS } from '../rioni';
 import type { RioneId } from '../rules';
@@ -17,6 +18,9 @@ import { acquirePerson, releasePerson, type Role } from '../three/people';
 
 export class TitleScene implements Scene {
   private selected: RioneId;
+  /** Gioco in 2: rione del giocatore 2 (null = un giocatore) e chi sta scegliendo ora (0 = G1, 1 = G2). */
+  private p2: RioneId | null;
+  private slot = 0;
   private t = 0;
   private readonly buttons: Button[];
   private readonly albo = loadAlbo();
@@ -25,6 +29,7 @@ export class TitleScene implements Scene {
 
   constructor(private readonly game: Game, selected: RioneId = 'pedicino') {
     this.selected = selected;
+    this.p2 = game.player2 && game.player2 !== selected ? game.player2 : game.player2 ? this.otherThan(selected) : null;
     game.inPalio = false;
     game.world.setMode('menu');
     const bw = 176;
@@ -58,7 +63,41 @@ export class TitleScene implements Scene {
           this.buttons[6].label = this.todLabel();
         },
       },
+      {
+        x: W - 186, y: 122, w: 172, h: 30, label: this.playersLabel(),
+        onClick: () => {
+          this.p2 = this.p2 ? null : this.otherThan(this.selected);
+          this.slot = this.p2 ? 1 : 0;
+          this.game.player2 = this.p2;
+          this.buttons[7].label = this.playersLabel();
+        },
+      },
     ];
+  }
+
+  private playersLabel(): string {
+    return this.p2 ? 'Giocatori: 2' : 'Giocatori: 1';
+  }
+
+  /** Il primo rione diverso da quello indicato (e dall'altro giocatore). */
+  private otherThan(id: RioneId): RioneId {
+    return RIONE_IDS.find((r) => r !== id)!;
+  }
+
+  /** Assegna il rione al giocatore che sta scegliendo; se era dell'altro, i due si scambiano. */
+  private assign(slot: number, id: RioneId): void {
+    if (!this.p2) {
+      this.selected = id;
+      return;
+    }
+    if (slot === 0) {
+      if (id === this.p2) this.p2 = this.selected;
+      this.selected = id;
+    } else {
+      if (id === this.selected) this.selected = this.p2;
+      this.p2 = id;
+    }
+    this.game.player2 = this.p2;
   }
 
   private todLabel(): string {
@@ -75,7 +114,7 @@ export class TitleScene implements Scene {
 
   private startPalio(): void {
     this.game.sfx.drumroll();
-    this.game.tournament = newTournament(this.selected);
+    this.game.tournament = newTournament(this.selected, this.p2);
     this.game.inPalio = true;
     this.game.go(new ProvaScene(this.game));
   }
@@ -171,6 +210,15 @@ export class TitleScene implements Scene {
     RIONE_IDS.forEach((id, i) => this.drawCard(g, id, this.cardX(i)));
 
     for (const b of this.buttons) drawButton(g, b);
+    if (this.p2) {
+      text(g, 'GIOCO IN 2', 20, 172, 15, { color: COL.gold, font: SANS, weight: '800', spacing: 2, shadow: true });
+      text(g, `Sceglie: Giocatore ${this.slot + 1}`, 20, 196, 13, { color: this.slot ? '#7fd0ff' : '#e2b84a', font: SANS, weight: '700', shadow: true });
+      const tips = input.pad.connected && input.padActive ? ['◀ ▶ cambia rione', '△ cambia giocatore'] : ['Tocca un drappo per', 'scegliere il rione'];
+      tips.forEach((tp, i) => text(g, tp, 20, 220 + i * 18, 12, { color: COL.parchment, font: SANS, shadow: true }));
+      text(g, 'Corse a turno,', 20, 272, 12, { color: COL.dim, font: SANS, shadow: true });
+      text(g, 'il terzo rione è', 20, 290, 12, { color: COL.dim, font: SANS, shadow: true });
+      text(g, 'del computer', 20, 308, 12, { color: COL.dim, font: SANS, shadow: true });
+    }
     if (input.pad.connected) {
       text(g, '🎮 Controller collegato · ◀ ▶ rione · croce per i pulsanti · ✕ conferma', 16, 30, 12, { color: COL.parchment, font: SANS, weight: '600', shadow: true });
     }
@@ -192,7 +240,7 @@ export class TitleScene implements Scene {
   /** Drappo del rione: stoffa nei colori del rione, stemma, nome, cavallo. Quello scelto è più grande e illuminato. */
   private drawCard(g: CanvasRenderingContext2D, id: RioneId, cx: number): void {
     const r = RIONI[id];
-    const sel = id === this.selected;
+    const sel = id === this.selected || id === this.p2;
     const w = sel ? 176 : 160;
     const h = sel ? 262 : 240;
     const x = cx - w / 2;
@@ -262,25 +310,52 @@ export class TitleScene implements Scene {
     text(g, hs.trait, cx, y + 207, 12, { color: 'rgba(255,255,255,0.85)', align: 'center', font: SANS, maxWidth: w - 20 });
     if (this.albo[id]) text(g, `${this.albo[id]} PALII VINTI`, cx, y + 226, 10, { color: COL.goldDark, align: 'center', font: SANS, weight: '700', spacing: 1.5 });
     g.restore();
+    // gioco in 2: di chi è il rione (G1 / G2); quello di chi sta scegliendo pulsa
+    const who = !this.p2 ? -1 : id === this.selected ? 0 : id === this.p2 ? 1 : -1;
+    if (who >= 0) {
+      const active = who === this.slot;
+      g.save();
+      g.globalAlpha = active ? 0.75 + 0.25 * Math.sin(this.t * 6) : 1;
+      g.fillStyle = who === 0 ? '#e2b84a' : '#7fd0ff';
+      g.beginPath();
+      g.roundRect(cx - 40, y + 5, 80, 19, 9.5);
+      g.fill();
+      g.restore();
+      text(g, `GIOCATORE ${who + 1}`, cx, y + 15, 10.5, { color: '#1c1208', align: 'center', baseline: 'middle', font: SANS, weight: '800', spacing: 1 });
+    }
   }
 
   down(x: number, y: number): void {
     if (pressButtons(this.buttons, x, y)) return;
     RIONE_IDS.forEach((id, i) => {
       if (Math.abs(x - this.cardX(i)) < 88 && y > 118 && y < 392) {
-        if (this.selected !== id) this.game.sfx.beep(false);
-        this.selected = id;
+        this.game.sfx.beep(false);
+        this.assign(this.slot, id);
+        if (this.p2) this.slot = 1 - this.slot; // poi sceglie l'altro giocatore
       }
     });
   }
 
   up(): void {}
 
+  /** Controller: △ cambia il giocatore che sta scegliendo il rione (gioco in 2). */
+  padPress(k: PadButton): boolean {
+    if (k !== 'triangle' || !this.p2) return false;
+    this.slot = 1 - this.slot;
+    this.game.sfx.beep(false);
+    return true;
+  }
+
   /** Controller: ◀ ▶ sul pulsante "Palio completo" cambiano il rione. */
   padNav(dir: 'up' | 'down' | 'left' | 'right', focused: Button | null): boolean {
     if ((dir !== 'left' && dir !== 'right') || (focused && !focused.primary)) return false;
-    const i = RIONE_IDS.indexOf(this.selected);
-    this.selected = RIONE_IDS[(i + (dir === 'right' ? 1 : RIONE_IDS.length - 1)) % RIONE_IDS.length];
+    // in 2 si salta il rione dell'altro giocatore
+    const mine = this.slot === 1 && this.p2 ? this.p2 : this.selected;
+    const other = this.p2 ? (this.slot === 1 ? this.selected : this.p2) : null;
+    let i = RIONE_IDS.indexOf(mine);
+    do i = (i + (dir === 'right' ? 1 : RIONE_IDS.length - 1)) % RIONE_IDS.length;
+    while (RIONE_IDS[i] === other);
+    this.assign(this.slot, RIONE_IDS[i]);
     this.game.sfx.beep(false);
     return true;
   }

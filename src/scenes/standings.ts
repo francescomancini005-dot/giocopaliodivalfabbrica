@@ -4,7 +4,7 @@ import type { Game, Scene } from '../game';
 import { HORSES } from '../horses';
 import { RIONI } from '../rioni';
 import { scoreRun, type RioneId } from '../rules';
-import { PROVE, shuffle, standings, type Tournament } from '../tournament';
+import { PROVE, isHuman, playerTag, shuffle, standings, type Tournament } from '../tournament';
 import { COL, H, SANS, W, drawButton, drawShield, parchment, pressButtons, text, type Button } from '../ui';
 import { drawSaracinoDisk } from '../diskdraw';
 import { EndScene } from './end';
@@ -31,13 +31,15 @@ export class StandingsScene implements Scene {
       }];
     } else {
       const [a, b] = standings(t).map((s) => s.id);
-      const playerIn = a === t.player || b === t.player;
+      const playerIn = isHuman(t, a) || isHuman(t, b);
       this.buttons = [{
         x: bx, y: 452, w: 320, h: 52, primary: true,
         label: playerIn ? 'Allo Scontro Diretto!' : 'Guarda lo Scontro Diretto',
         onClick: () => {
           if (playerIn) {
-            this.game.go(new FinalScene(this.game, t.player, a === t.player ? b : a));
+            // il giocatore (o il primo dei due, se ci sono arrivati entrambi) contro l'altro finalista
+            const me = isHuman(t, a) ? a : b;
+            this.game.go(new FinalScene(this.game, me, me === a ? b : a));
           } else {
             this.game.go(new EndScene(this.game, simulateFinal(t, a, b), [a, b]));
           }
@@ -76,7 +78,7 @@ export class StandingsScene implements Scene {
       g.fill();
       text(g, `${rank + 1}°`, 140, y + 46, 26, { weight: 'bold' });
       drawShield(g, 208, y + 37, 44, r);
-      text(g, r.name + (st.id === t.player ? ' (tu)' : ''), 245, y + 36, 22, { weight: 'bold' });
+      text(g, r.name + playerTag(t, st.id), 245, y + 36, 22, { weight: 'bold' });
       if (this.last) {
         text(g, qualified ? 'allo Scontro Diretto' : 'eliminato', 245, y + 58, 14, { font: SANS, weight: 'bold', color: qualified ? COL.good : COL.bad });
       }
@@ -92,6 +94,12 @@ export class StandingsScene implements Scene {
       text(g, String(st.total), 815, y + 46, 30, { align: 'center', weight: 'bold', color: st.total >= 0 ? COL.good : COL.bad });
     });
     for (const b of this.buttons) drawButton(g, b);
+    if (this.last && t.players.length > 1) {
+      const [a, b2] = standings(t).map((x) => x.id);
+      if (isHuman(t, a) && isHuman(t, b2)) {
+        text(g, `Tutti e due allo Scontro! Per ora gioca il Giocatore ${t.players.indexOf(a) + 1}: lo schermo diviso arriva presto`, W / 2, 516, 12, { align: 'center', font: SANS, color: COL.goldDark, weight: 'bold' });
+      }
+    }
   }
 
   down(x: number, y: number): void {

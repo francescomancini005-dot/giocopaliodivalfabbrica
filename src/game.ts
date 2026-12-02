@@ -7,6 +7,7 @@ import { pollPad, type PadButton } from './gamepad';
 import { input, joyEnd, joyMove, joyStart } from './input';
 import { World } from './three/world';
 import type { Tournament } from './tournament';
+import type { RioneId } from './rules';
 import { COL, H, SANS, SERIF, W, drawButton, ornament, parchment, pressButtons, text, uiFocus, type Button } from './ui';
 
 export interface Scene {
@@ -26,6 +27,8 @@ export interface Scene {
   dispose?(): void;
   /** true mentre si sta mirando al bersaglio (□ colpisce, ✕ non fa niente). */
   readonly aiming?: boolean;
+  /** Altri tasti del controller (△, L1, R1) fuori dalla pausa; true = gestito. */
+  padPress?(k: PadButton): boolean;
   /** Croce direzionale del controller: la scena può usarla (es. scegliere il rione); true = gestita. */
   padNav?(dir: 'up' | 'down' | 'left' | 'right', focused: Button | null): boolean;
 }
@@ -321,6 +324,8 @@ export class Game {
   private pauseButtons: Button[] = [];
   /** true durante un Palio completo (non in allenamento): uscendo si perde. */
   inPalio = false;
+  /** Gioco in 2: il rione del giocatore 2 (null = si gioca da soli). Resta scelto tornando al menu. */
+  player2: RioneId | null = null;
   /** Come tornare al menu principale (lo imposta main.ts). */
   menuFactory: (() => Scene) | null = null;
   private static readonly PAUSE_BTN = { x: 12, y: 58, w: 44, h: 36 };
@@ -413,6 +418,7 @@ export class Game {
   /** Tasti del controller appena premuti: pausa, menu (croce + ✕), colpo (□). */
   private handlePad(pressed: PadButton[]): void {
     for (const k of pressed) {
+      if (!this.paused && k !== 'options' && this.scene.padPress?.(k)) continue;
       if (k === 'options') {
         this.togglePause();
       } else if (k === 'up' || k === 'down' || k === 'left' || k === 'right') {

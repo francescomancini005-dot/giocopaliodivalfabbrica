@@ -13,7 +13,10 @@ export const PROVE: { kind: ProvaKind; label: string; short: string }[] = [
 ];
 
 export interface Tournament {
+  /** Il rione del giocatore 1 (= players[0]). */
   player: RioneId;
+  /** I rioni guidati da persone: uno, oppure due nel gioco in 2. */
+  players: RioneId[];
   prova: number; // indice in PROVE
   order: RioneId[]; // ordine di giostra della prova corrente
   turn: number; // chi corre ora (indice in order)
@@ -31,14 +34,26 @@ export function shuffle<T>(a: T[]): T[] {
   return r;
 }
 
-export function newTournament(player: RioneId): Tournament {
+export function newTournament(player: RioneId, player2: RioneId | null = null): Tournament {
   const results = {} as Record<RioneId, (RunResult | null)[]>;
   const skill = {} as Record<RioneId, number>;
   for (const id of RIONE_IDS) {
     results[id] = PROVE.map(() => null);
     skill[id] = randomSkill();
   }
-  return { player, prova: 0, order: shuffle(RIONE_IDS), turn: 0, results, skill, cond: randomConditions() };
+  const players = player2 && player2 !== player ? [player, player2] : [player];
+  return { player, players, prova: 0, order: shuffle(RIONE_IDS), turn: 0, results, skill, cond: randomConditions() };
+}
+
+/** Il rione è guidato da una persona? */
+export function isHuman(t: Tournament | null | undefined, id: RioneId): boolean {
+  return !!t && t.players.includes(id);
+}
+
+/** Etichetta dopo il nome del rione: "(tu)" da soli, "(G1)"/"(G2)" in due. */
+export function playerTag(t: Tournament | null | undefined, id: RioneId): string {
+  if (!t || !t.players.includes(id)) return '';
+  return t.players.length > 1 ? ` (G${t.players.indexOf(id) + 1})` : ' (tu)';
 }
 
 export function totalOf(t: Tournament, id: RioneId): number {

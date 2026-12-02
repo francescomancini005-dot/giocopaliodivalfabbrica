@@ -5,7 +5,7 @@ import type { Game, Scene } from '../game';
 import { HORSES } from '../horses';
 import { RIONI } from '../rioni';
 import { RING_SPECS, scoreRun, type RunResult } from '../rules';
-import { PROVE, type Tournament } from '../tournament';
+import { PROVE, isHuman, playerTag, type Tournament } from '../tournament';
 import { COL, H, SANS, W, drawButton, drawShield, parchment, pressButtons, text, type Button } from '../ui';
 import { RunScene } from './run';
 import { StandingsScene } from './standings';
@@ -45,9 +45,11 @@ export class ProvaScene implements Scene {
       return;
     }
     const id = t.order[t.turn];
-    if (id === t.player) {
+    if (isHuman(t, id)) {
+      const two = t.players.length > 1;
       this.buttons = [{
-        x: bx, y: 440, w: 300, h: 54, label: 'Tocca a te! In sella', primary: true,
+        x: bx - (two ? 60 : 0), y: 440, w: two ? 420 : 300, h: 54, primary: true,
+        label: two ? `Giocatore ${t.players.indexOf(id) + 1} · ${RIONI[id].name}: in sella!` : 'Tocca a te! In sella',
         onClick: () => this.game.go(new RunScene(this.game, kind, id, PROVE[t.prova].label, (r) => {
           t.results[id][t.prova] = r;
           t.turn++;
@@ -79,7 +81,7 @@ export class ProvaScene implements Scene {
     this.game.world.orbit(performance.now() / 1000);
     // i rioni del computer corrono uno dopo l'altro senza bisogno di toccare; poi si va da soli alla classifica
     const t = this.t;
-    const aiTurn = t.turn < t.order.length && t.order[t.turn] !== t.player;
+    const aiTurn = t.turn < t.order.length && !isHuman(t, t.order[t.turn]);
     const finished = t.turn >= t.order.length;
     if (aiTurn || finished) {
       this.autoT += dt;
@@ -115,7 +117,7 @@ export class ProvaScene implements Scene {
       }
       text(g, `${i + 1}.`, 200, y + 42, 22, { weight: 'bold' });
       drawShield(g, 250, y + 34, 40, r);
-      text(g, r.name + (id === t.player ? ' (tu)' : ''), 285, y + 32, 22, { weight: 'bold' });
+      text(g, r.name + playerTag(t, id), 285, y + 32, 22, { weight: 'bold' });
       const res = t.results[id][t.prova];
       if (res) {
         text(g, describeRun(res), 285, y + 54, 14, { font: SANS, color: COL.ink });

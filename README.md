@@ -52,6 +52,9 @@ Gioco in 3D con la telecamera alle spalle del cavaliere. Tutto parte da un solo 
 - **Replay**: dopo il Saracino si rivede il colpo al rallentatore da tre angolazioni (di lato, dal bersaglio, dall'alto) e il disco con il punto colpito; in classifica ogni Saracino mostra dove è arrivata la lancia. Nello Scontro Diretto, se i colpi arrivano quasi insieme, parte il **fotofinish**.
 - I primi due rioni vanno allo **Scontro Diretto**: escono dalle gabbie in diagonale verso l'esterno, fanno ognuno il giro della propria metà del campo (in senso orario) e tornano al centro con il bersaglio sulla **destra**: si colpisce a destra, senza incrociare, e le traiettorie non si incrociano mai. Chi colpisce per primo vince la prova; colpo contemporaneo o bersaglio mancato da entrambi = 0 a 0 e si ripete. Vince chi arriva a 2.
 
+## Gioco in 2
+Nel menu, in alto a destra, **Giocatori: 2**. Ognuno sceglie il suo rione: si tocca un drappo e la scelta passa all'altro giocatore (con il controller: ◀ ▶ cambia rione, △ cambia giocatore). Il terzo rione lo guida il computer. Nel Palio completo i giocatori corrono a turno la propria tornata ("Giocatore 2 · Osteria: in sella!") e la classifica segna G1 e G2. Allo Scontro Diretto va chi è tra i primi due; se ci arrivano entrambi, per ora gioca il primo in classifica contro il computer (lo schermo diviso è la prossima fase).
+
 ## Con il controller PlayStation (PC)
 Collega il controller (PS4 o PS5, con il cavo o in Bluetooth) e apri il gioco: in alto a sinistra nel menu compare "Controller collegato". Meglio con Chrome o Edge.
 
