@@ -49,14 +49,18 @@ Gioco in 3D con la telecamera alle spalle del cavaliere. Tutto parte da un solo 
 - **Mira nitida**: mentre prendi la mira compare in alto a destra la **lente MIRA**, disegnata direttamente sullo schermo (sempre nitida): il bersaglio ingrandito e il mirino nel punto in cui arriverebbe la lancia (verde nel momento di calma della falcata). Il bersaglio in campo è leggermente illuminato e la grana dell'immagine si spegne. Immagine più definita (risoluzione più alta, leggera nitidezza in Alta/Ultra).
 - **Dettagli del campo**: gradoni delle tribune con ombre "dipinte", impronte degli zoccoli che restano sulla sabbia, replay del Saracino con la prima inquadratura da telecamera TV in tribuna.
 - **Telefono**: corretto il caso in cui, tornando al menu, partiva da solo il Palio completo (il tocco veniva letto due volte).
+- **Anelli presi, toccati o mancati**: l'anello preso si infila sulla lancia, scivola verso la mano e ci resta per tutta la corsa (al 1° giro se ne vedono fino a tre); se la punta prende il bordo l'anello si sgancia e cade sulla sabbia (niente punti, "Preso il bordo: cade!"); se lo manchi resta appeso e dondola sul cordino.
 - **Anelli sempre più difficili**: misure del regolamento (7, 6, 5 cm), ma il primo ha il mirino più fermo e la zona di colpo più lunga, il terzo il mirino più nervoso e la zona più corta.
 - **Replay**: dopo il Saracino si rivede il colpo al rallentatore da tre angolazioni (di lato, dal bersaglio, dall'alto) e il disco con il punto colpito; in classifica ogni Saracino mostra dove è arrivata la lancia. Nello Scontro Diretto, se i colpi arrivano quasi insieme, parte il **fotofinish**.
 - I primi due rioni vanno allo **Scontro Diretto**: escono dalle gabbie in diagonale verso l'esterno, fanno ognuno il giro della propria metà del campo (in senso orario) e tornano al centro con il bersaglio sulla **destra**: si colpisce a destra, senza incrociare, e le traiettorie non si incrociano mai. Chi colpisce per primo vince la prova; colpo contemporaneo o bersaglio mancato da entrambi = 0 a 0 e si ripete. Vince chi arriva a 2.
 
 ## Gioco in 2
-Nel menu, in alto a destra, **Giocatori: 2**. Ognuno sceglie il suo rione: si tocca un drappo e la scelta passa all'altro giocatore (con il controller: ◀ ▶ cambia rione, △ cambia giocatore). Il terzo rione lo guida il computer. Nel Palio completo i giocatori corrono a turno la propria tornata ("Giocatore 2 · Osteria: in sella!") e la classifica segna G1 e G2. Allo Scontro Diretto va chi è tra i primi due. Se ci arrivano **entrambi** lo schermo si divide in verticale: a sinistra il Giocatore 1, a destra il Giocatore 2, ognuno con la sua visuale, la sua mira e la sua lente MIRA. In modalità 2 giocatori anche l'allenamento "Scontro Diretto" è a schermo diviso.
+Nel menu, in alto a destra, **Giocatori: 2** (solo sul computer: sul telefono si gioca da soli). Prima sceglie il rione il Giocatore 1, poi il Giocatore 2 (non può prendere quello del Giocatore 1): si tocca un drappo, oppure con il controller ◀ ▶ si passa da un drappo all'altro e ✕ conferma (△ cambia chi sceglie, ○ torna indietro). Poi compare **"Cosa giocate?"**:
+- **Palio completo**: il terzo rione lo guida il computer, i giocatori corrono a turno la propria tornata ("Giocatore 2 · Osteria: in sella!") e la classifica segna G1 e G2. Allo Scontro Diretto vanno i primi due, come nel regolamento: se ci arrivate **entrambi** lo schermo si divide in verticale (a sinistra il Giocatore 1, a destra il Giocatore 2, ognuno con la sua visuale, la sua mira e la sua lente MIRA); se ci arriva uno solo, corre contro il computer e l'altro guarda.
+- **Allenamento in 2 · Anelli o Saracino**: si corre a turno, prima il Giocatore 1 poi il Giocatore 2, e alla fine il confronto (punti, a pari punti vince il tempo più basso) con "Rivincita".
+- **Allenamento in 2 · Scontro**: a schermo diviso.
 
-Comandi nello Scontro in 2 (si assegnano da soli):
+**Chi usa cosa** (Scontro in 2): prima del via compare un riquadro e il tempo resta fermo finché ognuno non preme il suo tasto: ✕ sul proprio controller, oppure Spazio (tastiera W A S D) o Invio (tastiera con le frecce). Il primo che preme è il Giocatore 1, il secondo il Giocatore 2; vale per tutto lo Scontro. "Assegna in automatico" fa come prima:
 - **due controller**: uno per giocatore (✕ entra in gabbia, R2 sprona, levetta gira, L2 + levetta mira, □ colpisce, R1 allunga);
 - **un controller**: il Giocatore 1 usa la tastiera (W A S D, Spazio, E), il Giocatore 2 il controller;
 - **nessun controller**: Giocatore 1 con W A S D · Spazio (gabbia e colpo) · E (allunga), Giocatore 2 con le frecce · Invio · Shift destro.
@@ -76,7 +80,7 @@ Collega il controller (PS4 o PS5, con il cavo o in Bluetooth) e apri il gioco: i
 | ○ | frena / indietro |
 | R1 | allungati sul bersaglio (Scontro Diretto) |
 | OPTIONS | pausa |
-| Croce direzionale | sceglie i pulsanti nei menu; ◀ ▶ su "Palio completo" cambiano il rione |
+| Croce direzionale o levetta | nei menu passa da un pulsante all'altro; sui drappi dei rioni ◀ ▶ cambia rione, ▲ impostazioni, ▼ pulsanti |
 
 Il controller vibra ai colpi, alle cadute e alla sgabbiata.
 

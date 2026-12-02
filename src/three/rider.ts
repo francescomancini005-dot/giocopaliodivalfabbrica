@@ -1119,7 +1119,42 @@ export class Rider {
   }
 
   /** Avanza l'animazione: gdt = tempo di gioco (rallenta al rallentatore). */
+  /** Anelli infilati sulla lancia: scivolano verso la mano e restano lì, oscillando un po'. */
+  private readonly threaded: { m: THREE.Object3D; z: number; to: number; v: number; t: number; drop: number }[] = [];
+
+  /** Anello preso: si infila sulla punta della lancia (r = raggio, per appoggiarlo sull'asta). */
+  threadRing(m: THREE.Object3D, r: number): void {
+    m.removeFromParent();
+    const z = LANCE[this.lanceKind].front - 0.02;
+    m.position.set(0, 0, z);
+    m.rotation.set(0, 0, 0);
+    m.visible = true;
+    this.lance.add(m);
+    this.threaded.push({ m, z, to: 0.62 + this.threaded.length * 0.07, v: 3.2, t: 0, drop: Math.max(0, r - 0.014) });
+  }
+
+  /** Toglie gli anelli dalla lancia (nuova corsa). */
+  clearThreaded(): void {
+    for (const k of this.threaded) k.m.removeFromParent();
+    this.threaded.length = 0;
+  }
+
+  private updateThreaded(dt: number): void {
+    for (const k of this.threaded) {
+      k.t += dt;
+      // scivola indietro per lo slancio del colpo, poi si ferma vicino alla mano
+      k.z = Math.max(k.to, k.z - k.v * dt);
+      k.v = Math.max(0.5, k.v - 2.6 * dt);
+      // mentre scivola si appoggia sull'asta (cade sotto di lei) e dondola sempre meno
+      const sag = Math.min(1, k.t * 6);
+      const sw = 0.35 * Math.exp(-k.t * 1.4) * Math.sin(k.t * 13) + 0.05 * Math.sin(k.t * 7.5);
+      k.m.position.set(0, -k.drop * sag, k.z);
+      k.m.rotation.set(sw, 0.12 * Math.exp(-k.t * 2) * Math.sin(k.t * 9), 0);
+    }
+  }
+
   update(gdt: number, speed: number): void {
+    if (this.threaded.length) this.updateThreaded(gdt);
     // andatura in base alla velocità (il cavallo realistico ha passo, trotto, canter e galoppo)
     const real = this.kind?.realistic;
     if (this.fallT >= 0) this.fallHorseGait();
@@ -1460,6 +1495,7 @@ export function acquireRider(r: Rione): Rider {
 }
 
 export function releaseRider(x: Rider): void {
+  x.clearThreaded();
   x.root.removeFromParent();
   if (!riderPool.includes(x)) riderPool.push(x);
 }

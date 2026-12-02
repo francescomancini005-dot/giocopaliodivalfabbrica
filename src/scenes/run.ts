@@ -856,14 +856,29 @@ export class RunScene implements Scene {
     let points = 0;
     if (a.target.kind === 'ring') {
       const spec = RING_SPECS[a.target.ring];
-      a.hit = !timeout && Math.hypot(a.tipX, a.tipY) <= spec.diamCm / 2 - 0.2 + diff().tol + ringFeel(a.target).tol;
+      const dist = Math.hypot(a.tipX, a.tipY);
+      const limit = spec.diamCm / 2 - 0.2 + diff().tol + ringFeel(a.target).tol;
+      a.hit = !timeout && dist <= limit;
+      // la punta sul bordo (circa mezzo centimetro attorno al cerchio): l'anello si sgancia e cade, niente punti
+      const rim = !timeout && !a.hit && dist <= Math.max(limit, spec.diamCm / 2) + 0.6;
       this.rings[a.target.ring] = a.hit;
       points = a.hit ? spec.points : 0;
-      if (a.hit) w.launchRing(a.target.ring, Math.cos(this.hd), Math.sin(this.hd));
+      const fx = Math.cos(this.hd);
+      const fz = Math.sin(this.hd);
+      if (a.hit) {
+        // preso: l'anello si infila sulla lancia e ci resta
+        const taken = w.takeRing(a.target.ring);
+        if (taken) this.rider.threadRing(taken.mesh, taken.r);
+      } else if (rim) {
+        w.dropRing(a.target.ring, fx, fz);
+      } else {
+        // mancato: resta appeso e dondola (di più se la lancia è passata vicino)
+        w.swingRing(a.target.ring, fx, fz, timeout ? 0.05 : Math.max(0.06, 0.22 - (dist - spec.diamCm / 2) * 0.02));
+      }
       // scritta in base a quanto si è vicini al centro
-      const rr = Math.hypot(a.tipX, a.tipY) / (spec.diamCm / 2);
+      const rr = dist / (spec.diamCm / 2);
       const how = rr < 0.3 ? 'CENTRO PERFETTO!' : rr < 0.75 ? 'PRESO!' : 'Di striscio…';
-      a.resultText = timeout ? 'Troppo tardi!' : a.hit ? `${how} +${points}` : rr < 1.35 ? 'Per un soffio!' : 'Mancato!';
+      a.resultText = timeout ? 'Troppo tardi!' : a.hit ? `${how} +${points}` : rim ? 'Preso il bordo: cade!' : rr < 1.35 ? 'Per un soffio!' : 'Mancato!';
     } else {
       points = timeout ? 0 : saracinoPoints(a.tipX, a.tipY);
       a.hit = points > 0;

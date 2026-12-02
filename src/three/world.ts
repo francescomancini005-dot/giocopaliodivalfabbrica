@@ -40,6 +40,7 @@ export function trackPos(s: number, off: number): { x: number; z: number; h: num
 
 /** Rotazione attorno a Y che porta l'asse +Z locale nella direzione h. */
 export const yawFor = (h: number) => Math.PI / 2 - h;
+const _UP = new THREE.Vector3(0, 1, 0);
 
 function stadiumPoints(r: number, step = 1): THREE.Vector3[] {
   const pts: THREE.Vector3[] = [];
@@ -376,8 +377,97 @@ export class World {
       ring.castShadow = true;
       this.ringGroup.add(ring);
       this.rings.push(ring);
+      this.ringHang.push({ string, x: top.x, z: top.z, yaw: yawFor(top.h), r, amp: 0, t: 0, dx: 1, dz: 0 });
     });
     this.scene.add(this.ringGroup);
+  }
+
+  /** Cordino e oscillazione di ogni anello (quando la lancia passa senza prenderlo). */
+  private readonly ringHang: { string: THREE.Mesh; x: number; z: number; yaw: number; r: number; amp: number; t: number; dx: number; dz: number }[] = [];
+
+  /** Anello mancato: resta appeso e dondola per lo spostamento d'aria (amp in radianti). */
+  swingRing(i: number, fx: number, fz: number, amp: number): void {
+    const h = this.ringHang[i];
+    if (!h) return;
+    h.amp = amp;
+    h.t = 0;
+    h.dx = fx;
+    h.dz = fz;
+  }
+
+  /** Anello preso: sparisce dal cordino e se ne restituisce una copia (da infilare sulla lancia). */
+  takeRing(i: number): { mesh: THREE.Mesh; r: number } | null {
+    const ring = this.rings[i];
+    const h = this.ringHang[i];
+    if (!ring || !h) return null;
+    const m = ring.clone();
+    ring.visible = false;
+    h.amp = 0;
+    return { mesh: m, r: h.r };
+  }
+
+  /** Preso il bordo: l'anello si sgancia, rimbalza sulla punta e cade sulla sabbia (dove resta). */
+  dropRing(i: number, fx: number, fz: number): void {
+    const r = this.rings[i];
+    if (!r) return;
+    r.updateMatrixWorld(true);
+    const fall = r.clone();
+    fall.matrixAutoUpdate = true;
+    r.matrixWorld.decompose(fall.position, fall.quaternion, fall.scale);
+    fall.rotation.setFromQuaternion(fall.quaternion);
+    fall.visible = true;
+    r.visible = false;
+    this.scene.add(fall);
+    const side = Math.random() < 0.5 ? -1 : 1;
+    this.debris.push({
+      m: fall,
+      vel: new THREE.Vector3(fx * 1.6 - fz * side * 0.7, 1.1 + Math.random() * 0.4, fz * 1.6 + fx * side * 0.7),
+      spin: new THREE.Vector3(4 + Math.random() * 3, 1.5, 2.5 * side),
+      life: 4,
+      ground: 0.03,
+    });
+  }
+
+  private readonly _swQ = new THREE.Quaternion();
+  private readonly _swY = new THREE.Quaternion();
+  private readonly _swA = new THREE.Vector3();
+
+  /** Anelli che dondolano sul cordino (pendolo smorzato attorno all'attacco in cima). */
+  private updateRingSwing(dt: number): void {
+    const L = 2.95 - RING_HEIGHT;
+    const w = Math.sqrt(9.81 / L);
+    this.ringHang.forEach((h, i) => {
+      if (h.amp <= 0) return;
+      h.t += dt;
+      const env = h.amp * Math.exp(-h.t * 0.7);
+      const a = env * Math.sin(h.t * w);
+      if (env < 0.002) h.amp = 0;
+      const ang = h.amp > 0 ? a : 0;
+      // giro attorno all'asse orizzontale perpendicolare alla corsa: il basso va verso la direzione di corsa
+      this._swQ.setFromAxisAngle(this._swA.set(-h.dz, 0, h.dx).normalize(), ang);
+      const ring = this.rings[i];
+      const sx = Math.sin(ang);
+      const cy = Math.cos(ang);
+      ring.position.set(h.x + h.dx * sx * L, 2.95 - cy * L, h.z + h.dz * sx * L);
+      this._swY.setFromAxisAngle(_UP, h.yaw);
+      ring.quaternion.copy(this._swQ).multiply(this._swY);
+      const ls = (L - h.r) / 2; // metà del cordino
+      h.string.position.set(h.x + h.dx * Math.sin(ang) * ls, 2.95 - Math.cos(ang) * ls, h.z + h.dz * Math.sin(ang) * ls);
+      h.string.quaternion.copy(this._swQ);
+    });
+  }
+
+  /** Anelli di nuovo fermi al loro posto (nuova corsa). */
+  private resetRings(): void {
+    this.ringHang.forEach((h, i) => {
+      h.amp = 0;
+      const ring = this.rings[i];
+      ring.visible = true;
+      ring.position.set(h.x, RING_HEIGHT, h.z);
+      ring.rotation.set(0, h.yaw, 0);
+      h.string.position.set(h.x, (2.95 + RING_HEIGHT + h.r) / 2, h.z);
+      h.string.rotation.set(0, 0, 0);
+    });
   }
 
   private buildSaracino(): THREE.Mesh {
@@ -719,7 +809,7 @@ export class World {
     this.mechSpinV = 0;
     this.finalDisks.forEach((d) => (d.visible = true));
     this.stalls.forEach((st) => st.reset());
-    this.rings.forEach((r) => (r.visible = true));
+    this.resetRings();
     this.clearDebris();
     this.clearPrints();
   }
@@ -965,6 +1055,7 @@ export class World {
     arr.needsUpdate = true;
     // pezzi in volo
     const fdt = dt * this.fxScale;
+    this.updateRingSwing(fdt);
     for (const d of this.debris) {
       d.life -= fdt;
       if (d.m.position.y > d.ground) {
