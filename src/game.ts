@@ -4,6 +4,7 @@ import { assets, loadHeavyAssets } from './assets';
 import { MOBILE, PostFX, applySky, loadQuality, loadTimeOfDay, markRisky, markSafe, saveQuality, saveTimeOfDay, setNotice, type Quality, type TimeOfDay } from './three/graphics';
 import { horseSettings } from './three/rider';
 import { pollPad, type PadButton, type PadPress } from './gamepad';
+import { getAimView, setAimView } from './three/eyecam';
 import { input, joyEnd, joyMove, joyStart } from './input';
 import { World } from './three/world';
 import type { Tournament } from './tournament';
@@ -366,8 +367,18 @@ export class Game {
         },
       });
     }
+    // visuale durante la mira: dagli occhi del cavaliere o da dietro (resta scelta anche per le prossime corse)
+    const aimLabel = () => (getAimView() === 'occhi' ? 'Visuale in mira: cavaliere' : 'Visuale in mira: da dietro');
+    const viewBtn: Button = {
+      x, y: list.length === 2 ? 318 : 260, w: 300, h: 44, label: aimLabel(),
+      onClick: () => {
+        setAimView(getAimView() === 'occhi' ? 'dietro' : 'occhi');
+        viewBtn.label = aimLabel();
+      },
+    };
+    list.push(viewBtn);
     list.push({
-      x, y: can ? 318 : 260, w: 300, h: 44, label: 'Menu principale',
+      x, y: viewBtn.y + 58, w: 300, h: 44, label: 'Menu principale',
       onClick: () => {
         this.paused = false;
         this.scene.dispose?.();

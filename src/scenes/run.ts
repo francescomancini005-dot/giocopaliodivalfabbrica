@@ -28,6 +28,7 @@ import { acquireRider, releaseRider, type Rider } from '../three/rider';
 import { acquirePerson, releasePerson, type FieldPerson } from '../three/people';
 import { drawAimLens } from '../aimlens';
 import { IMPACT_DUR, impactScale, impactView } from '../three/impactcam';
+import { EyeBlend, EyeCam, getAimView } from '../three/eyecam';
 import { RING_OFFSET, RING_VIS, SAR_DISK_OFFSET, SAR_DISK_VIS, trackPos } from '../three/world';
 import { COL, H, SANS, W, drawEdgeWarning, drawFlagCount, drawPenaltyPopup, hudBar, drawButton, drawShield, parchment, pressButtons, text, type Button } from '../ui';
 
@@ -691,8 +692,42 @@ export class RunScene implements Scene {
     }
   }
 
+  private readonly eyeCam = new EyeCam();
+  private readonly eyeBlend = new EyeBlend();
+
+  /** Mira in soggettiva: la telecamera negli occhi del cavaliere. true = telecamera già sistemata. */
+  private eyeCamera(dt: number): boolean {
+    if (!this.aim || this.phase !== 'aim' || getAimView() !== 'occhi') {
+      this.eyeBlend.stop();
+      return false;
+    }
+    const cam = this.game.world.camera;
+    const pos = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    const shake = this.impactHit && this.impactT >= 0 && this.impactT < 0.3 ? (0.3 - this.impactT) / 0.3 : 0;
+    if (this.eyeBlend.t < 0) this.eyeCam.reset();
+    const e = this.eyeBlend.step(dt, this.camPos, this.camLook, cam.fov);
+    const fov = this.eyeBlend.apply(e, pos, look, this.eyeCam.view(this.rider, this.targetCenter(this.aim.target), dt, pos, look, shake));
+    this.camPos.copy(pos);
+    this.camLook.copy(look);
+    cam.position.copy(pos);
+    cam.lookAt(look);
+    cam.fov = fov;
+    cam.updateProjectionMatrix();
+    this.camInit = true;
+    this.camCut = false;
+    if (this.impactT >= IMPACT_DUR) this.impactT += dt;
+    this.game.world.followShadow(this.px, this.pz);
+    this.game.world.focus = !this.aim.resolved ? pos.distanceTo(look) : null;
+    return true;
+  }
+
   private updateCamera(dt: number): void {
     const cam = this.game.world.camera;
+    if (this.eyeCamera(dt)) {
+      this.camH(dt);
+      return;
+    }
     const p = { x: this.px, z: this.pz, h: this.camH(dt) };
     const fx = Math.cos(p.h);
     const fz = Math.sin(p.h);

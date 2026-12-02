@@ -1079,7 +1079,29 @@ export class Rider {
     this.reachTarget = on ? 1 : 0;
   }
 
+  private poseHeading = 0;
+
+  /**
+   * Dove sono gli occhi del cavaliere (per la visuale in soggettiva): un po' davanti al viso,
+   * così il casco non copre la vista. Senza osso della testa si stima dall'altezza della sella.
+   */
+  eyePosition(out: THREE.Vector3): THREE.Vector3 {
+    const h = this.poseHeading;
+    const head = this.bones.Head;
+    if (head) {
+      head.getWorldPosition(out);
+      out.y += 0.1;
+    } else {
+      out.copy(this.root.position);
+      out.y += 2.55;
+    }
+    out.x += Math.cos(h) * 0.22;
+    out.z += Math.sin(h) * 0.22;
+    return out;
+  }
+
   setPose(x: number, z: number, heading: number, yawExtra = 0): void {
+    this.poseHeading = heading;
     // impennandosi ruota sulle zampe posteriori: il davanti sale, il dietro resta a terra
     this.root.position.set(x, this.fallLift + this.rear * 0.38, z);
     this.root.rotation.y = yawFor(heading) + yawExtra + this.fallYaw;

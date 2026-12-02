@@ -20,11 +20,13 @@ import { actionKeyFor, controlsFor, input, key, type ControlSource } from '../in
 import { RIONI, type Rione } from '../rioni';
 import type { RioneId } from '../rules';
 import { IMPACT_DUR, impactScale, impactView } from '../three/impactcam';
+import { EyeBlend, EyeCam, getAimView } from '../three/eyecam';
 import { acquirePerson, releasePerson, type FieldPerson } from '../three/people';
 import { acquireRider, releaseRider, type Rider } from '../three/rider';
 import { RING_VIS } from '../three/world';
 import { COL, H, SANS, W, drawButton, drawFlagCount, drawPenaltyPopup, drawShield, parchment, pressButtons, text, type Button } from '../ui';
 import { EndScene } from './end';
+import { CagePath, cageFidget, fidgetPose, pushOutOfCages } from '../cage';
 
 const VMAX = 14;
 const VCRUISE = 10.5;
@@ -105,6 +107,7 @@ class Pilot {
   enterT = -1;
   enterDur = 1;
   enterFrom = { x: 0, z: 0, h: 0 };
+  enterPath: CagePath | null = null;
   nerv = 0;
   holdT = 0;
   holdStart = 0;
@@ -118,6 +121,8 @@ class Pilot {
   camCut = false;
   readonly camPos = new THREE.Vector3();
   readonly camLook = new THREE.Vector3();
+  readonly eyeCam = new EyeCam();
+  readonly eyeBlend = new EyeBlend();
   camInit = false;
   camHeading = 0;
   camHInit = false;
@@ -320,9 +325,10 @@ export class DuelScene implements Scene {
     if (p.inCage || p.enterT >= 0) return;
     if (!late && this.phase !== 'prestart') return;
     p.enterFrom = { x: p.pre.x, z: p.pre.z, h: p.pre.h };
+    // si gira attorno alla gabbia e si entra camminando da dietro (in ritardo: al trotto)
     const c = finalPoint(0, 0, false);
-    const dist = Math.hypot(c.x - p.pre.x, c.z - p.pre.z);
-    p.enterDur = late ? 0.8 + dist / 4 : 1.2 + dist / 3;
+    p.enterPath = new CagePath(p.enterFrom, { x: c.x, z: c.z, h: c.h });
+    p.enterDur = p.enterPath.length / (late ? 2.8 : 1.7) + 0.2;
     p.enterT = 0;
     this.game.sfx.beep(false);
   }
@@ -342,6 +348,8 @@ export class DuelScene implements Scene {
         q.h += c.steer * 1.5 * dt;
         q.x += Math.cos(q.h) * q.v * dt;
         q.z += Math.sin(q.h) * q.v * dt;
+        // le gabbie non si attraversano (calcolo nel proprio sistema: le due gabbie sono simmetriche)
+        if (pushOutOfCages(q)) q.v *= 0.3;
         const cg = finalPoint(0, 0, false);
         const dx = q.x - cg.x;
         const dz = q.z - cg.z;
@@ -368,6 +376,7 @@ export class DuelScene implements Scene {
       }
       if (p.inCage) p.nerv = Math.min(1, p.nerv + (dt * p.horse.calm) / NERV_TIME);
       p.rider.rear = p.inCage ? fidget(p.nerv, p.side * 2) : 0;
+      if (p.inCage) this.game.world.stalls[p.side]?.bump(Math.min(0.6, cageFidget(this.clock, p.nerv, 0.4 + p.side * 1.7).bump));
       const k = p.rider.rear;
       if (k > 0.05) this.game.world.stalls[p.side]?.bump(Math.min(1, k * 2));
       if (k > 0.25 && this.bumpCd[p.side] <= 0) {
@@ -395,6 +404,11 @@ export class DuelScene implements Scene {
     for (const p of this.pilots) {
       p.t = 0;
       if (p.inCage) {
+        const c = finalPoint(0, 0, false);
+        const fp = fidgetPose({ x: c.x, z: c.z, h: c.h }, cageFidget(this.clock, p.nerv, 0.4 + p.side * 1.7));
+        p.mx = fp.x;
+        p.mz = fp.z;
+        p.mh = fp.h;
         p.late = false;
         p.holdT = p.nerv > 0.35 ? ((p.nerv - 0.35) / 0.65) * 1.3 : 0;
         if (p.holdT > 0.15) p.say('Il cavallo si impenna: partenza in ritardo!');
@@ -419,13 +433,11 @@ export class DuelScene implements Scene {
     const onPath = this.phase !== 'prestart' && !(p.late && p.holdT > 0 && p.enterT >= 0);
     if (onPath) return null;
     const c = finalPoint(0, 0, false);
-    if (p.enterT >= 0) {
-      const u = Math.min(1, p.enterT / p.enterDur);
-      const e = u * u * (3 - 2 * u);
-      const dh = angDiff(c.h, p.enterFrom.h);
-      return { x: p.enterFrom.x + (c.x - p.enterFrom.x) * e, z: p.enterFrom.z + (c.z - p.enterFrom.z) * e, h: p.enterFrom.h + dh * Math.min(1, u * 1.6), v: 1.6 };
+    if (p.enterT >= 0 && p.enterPath) return { ...p.enterPath.at(p.enterT / p.enterDur), v: p.enterPath.length / p.enterDur };
+    if (p.inCage) {
+      const f = cageFidget(this.clock, p.nerv, 0.4 + p.side * 1.7);
+      return { ...fidgetPose({ x: c.x, z: c.z, h: c.h }, f), v: f.v };
     }
-    if (p.inCage) return { x: c.x, z: c.z, h: c.h, v: 0 };
     return { x: p.pre.x, z: p.pre.z, h: p.pre.h, v: p.pre.v };
   }
 
@@ -855,7 +867,35 @@ export class DuelScene implements Scene {
   }
 
   /** Telecamera di un giocatore (calcolata nel suo sistema, poi portata nel campo). */
+  /** Mira in soggettiva per un giocatore. true = telecamera già sistemata. */
+  private eyeCamera(p: Pilot, dt: number): boolean {
+    if (!p.aim || (this.phase !== 'run' && this.phase !== 'outcome') || getAimView() !== 'occhi') {
+      p.eyeBlend.stop();
+      return false;
+    }
+    const pos = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    const shake = p.impactHit && p.impactT >= 0 && p.impactT < 0.3 ? (0.3 - p.impactT) / 0.3 : 0;
+    if (p.eyeBlend.t < 0) p.eyeCam.reset();
+    const target = this.game.world.finalDisks[p.side].getWorldPosition(new THREE.Vector3());
+    // camPos/camLook sono già nel campo vero (come la telecamera)
+    const e = p.eyeBlend.step(dt, p.camPos, p.camLook, p.cam.fov);
+    const fov = p.eyeBlend.apply(e, pos, look, p.eyeCam.view(p.rider, target, dt, pos, look, shake) * 1.1);
+    p.camPos.copy(pos);
+    p.camLook.copy(look);
+    p.cam.position.copy(pos);
+    p.cam.lookAt(look);
+    p.cam.fov = fov;
+    p.cam.updateProjectionMatrix();
+    p.camInit = true;
+    p.camCut = false;
+    if (p.impactT >= IMPACT_DUR) p.impactT += dt;
+    p.camHeading = p.mh;
+    return true;
+  }
+
   private updateCamera(p: Pilot, dt: number): void {
+    if (this.eyeCamera(p, dt)) return;
     if (!p.camHInit) {
       p.camHeading = p.mh;
       p.camHInit = true;

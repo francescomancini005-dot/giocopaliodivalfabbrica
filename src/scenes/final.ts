@@ -12,6 +12,7 @@ import { HORSES, Stamina, lapFactor, type HorseStats } from '../horses';
 import { EV_RIVAL_THRUST, EV_THRUST, Playback, Recorder, lerp, type BaseFrame } from '../replay';
 import { drawAimLens } from '../aimlens';
 import { IMPACT_DUR, impactScale, impactView } from '../three/impactcam';
+import { EyeBlend, EyeCam, getAimView } from '../three/eyecam';
 import { DIAG, FINAL_LEN, FINAL_PATH, LANE_HALF, RAIL_HALF, finalPoint, finalProject } from '../finalpath';
 import type { Game, Scene } from '../game';
 import { hint, rumble } from '../gamepad';
@@ -24,6 +25,7 @@ import { acquirePerson, releasePerson, type FieldPerson } from '../three/people'
 import { RING_VIS } from '../three/world';
 import { COL, H, SANS, W, drawEdgeWarning, drawFlagCount, drawPenaltyPopup, hudBar, drawButton, drawShield, parchment, pressButtons, text, type Button } from '../ui';
 import { EndScene } from './end';
+import { CagePath, cageFidget, fidgetPose, pushOutOfCages } from '../cage';
 
 const VMAX = 14;
 const VCRUISE = 10.5;
@@ -144,7 +146,8 @@ export class FinalScene implements Scene {
   private nerv = 0; // 0…1
   private holdT = 0; // secondi di ritardo alla partenza (cavallo impennato o ancora fuori)
   private late = false;
-  private rv = { x: 0, z: 0, h: 0, in: false, enterT: -1, from: { x: 0, z: 0, h: 0 }, nerv: 0, early: false, enterAt: 10, react: 3, sinceMe: 0 };
+  private enterPath: CagePath | null = null; // percorso di ingresso (si entra da dietro)
+  private rv = { x: 0, z: 0, h: 0, in: false, enterT: -1, enterDur: 2.4, path: null as CagePath | null, nerv: 0, early: false, enterAt: 10, react: 3, sinceMe: 0 };
   private rivalDelay = 0;
   private rivalReaches = false;
   private cageButtons: Button[] = [];
@@ -402,7 +405,7 @@ export class FinalScene implements Scene {
     const ro = this.outsidePose(true);
     const early = Math.random() < 0.35; // a volte il rivale entra presto (e si innervosisce)
     this.rv = {
-      ...ro, in: false, enterT: -1, from: ro, nerv: 0, early,
+      ...ro, in: false, enterT: -1, enterDur: 2.4, path: null, nerv: 0, early,
       enterAt: early ? 34 + Math.random() * 14 : 7 + Math.random() * 6, // secondi rimasti quando entra
       react: 2 + Math.random() * 3, // se entro io, lui mi segue dopo qualche secondo
       sinceMe: 0,
@@ -416,8 +419,9 @@ export class FinalScene implements Scene {
   private enterCage(): void {
     if (this.inCage || this.enterT >= 0 || this.phase !== 'prestart') return;
     this.enterFrom = { x: this.pre.x, z: this.pre.z, h: this.pre.h };
-    const c = this.cagePose(false);
-    this.enterDur = 1.2 + Math.hypot(c.x - this.pre.x, c.z - this.pre.z) / 3;
+    // si gira attorno alla gabbia e si entra camminando dall'accesso posteriore
+    this.enterPath = new CagePath(this.enterFrom, this.cagePose(false));
+    this.enterDur = this.enterPath.length / 1.7 + 0.2;
     this.enterT = 0;
     this.game.sfx.beep(false);
   }
@@ -437,6 +441,8 @@ export class FinalScene implements Scene {
       p.x += Math.cos(p.h) * p.v * dt;
       p.z += Math.sin(p.h) * p.v * dt;
       // non si allontana troppo dalla sua gabbia
+      // le gabbie non si attraversano: si entra solo da dietro con "Entra nella gabbia"
+      if (pushOutOfCages(p)) p.v *= 0.3;
       const cg = this.cagePose(false);
       const dx = p.x - cg.x;
       const dz = p.z - cg.z;
@@ -465,12 +471,14 @@ export class FinalScene implements Scene {
     const r = this.rv;
     if (this.inCage) r.sinceMe += dt;
     if (!r.in && r.enterT < 0 && (this.countdown <= r.enterAt || (!r.early && this.inCage && r.sinceMe >= r.react))) {
+      const from = this.rivalPrePose() ?? { x: r.x, z: r.z, h: r.h };
+      r.path = new CagePath(from, this.cagePose(true));
+      r.enterDur = r.path.length / 1.7 + 0.2;
       r.enterT = 0;
-      r.from = { x: r.x, z: r.z, h: r.h };
     }
     if (r.enterT >= 0) {
       r.enterT += dt;
-      if (r.enterT >= 2.4) {
+      if (r.enterT >= r.enterDur) {
         r.enterT = -1;
         r.in = true;
         this.game.world.stalls[1]?.closeRear();
@@ -483,6 +491,9 @@ export class FinalScene implements Scene {
     const fidget = (n: number, ph: number) => (n > 0.45 ? Math.max(0, Math.sin(this.clock * 2.6 + ph)) ** 10 * (n - 0.45) * 1.2 : 0);
     this.meRider.rear = this.inCage ? fidget(this.nerv, 0) : 0;
     this.rivalRider.rear = r.in ? fidget(r.nerv, 2) : 0;
+    // spostandosi di lato, il cavallo nervoso urta le pareti della gabbia
+    if (this.inCage) this.game.world.stalls[0]?.bump(Math.min(0.6, cageFidget(this.clock, this.nerv, 0.4).bump));
+    if (r.in) this.game.world.stalls[1]?.bump(Math.min(0.6, cageFidget(this.clock, r.nerv, 2.1).bump));
     // quando scalpita urta la gabbia: la struttura trema e si sente il colpo
     for (const [i, k] of [[0, this.meRider.rear], [1, this.rivalRider.rear]] as const) {
       if (k > 0.05) this.game.world.stalls[i]?.bump(Math.min(1, k * 2));
@@ -550,6 +561,11 @@ export class FinalScene implements Scene {
     this.game.sfx.beep(true);
     // io
     if (this.inCage) {
+      // si parte da dove il cavallo si è spostato nella gabbia
+      const fp = fidgetPose(this.cagePose(false), cageFidget(this.clock, this.nerv, 0.4));
+      this.mx = fp.x;
+      this.mz = fp.z;
+      this.mh = fp.h;
       this.late = false;
       this.holdT = this.nerv > 0.35 ? ((this.nerv - 0.35) / 0.65) * 1.3 : 0;
       if (this.holdT > 0.15) this.say('Il cavallo si impenna: partenza in ritardo!');
@@ -577,8 +593,8 @@ export class FinalScene implements Scene {
 
   private enterCage_late(): void {
     this.enterFrom = { x: this.pre.x, z: this.pre.z, h: this.pre.h };
-    const c = this.cagePose(false);
-    this.enterDur = 0.8 + Math.hypot(c.x - this.pre.x, c.z - this.pre.z) / 4;
+    this.enterPath = new CagePath(this.enterFrom, this.cagePose(false));
+    this.enterDur = this.enterPath.length / 2.8 + 0.1; // in ritardo: si entra al trotto
     this.enterT = 0;
   }
 
@@ -586,15 +602,14 @@ export class FinalScene implements Scene {
   private myPrePose(): { x: number; z: number; h: number; v: number } | null {
     const onPath = this.phase !== 'prestart' && !(this.late && this.holdT > 0 && this.enterT >= 0);
     if (onPath) return null;
-    if (this.enterT >= 0) {
-      const c = this.cagePose(false);
-      const u = Math.min(1, this.enterT / this.enterDur);
-      const e = u * u * (3 - 2 * u);
-      let dh = c.h - this.enterFrom.h;
-      dh = Math.atan2(Math.sin(dh), Math.cos(dh));
-      return { x: this.enterFrom.x + (c.x - this.enterFrom.x) * e, z: this.enterFrom.z + (c.z - this.enterFrom.z) * e, h: this.enterFrom.h + dh * Math.min(1, u * 1.6), v: 1.6 };
+    if (this.enterT >= 0 && this.enterPath) {
+      return { ...this.enterPath.at(this.enterT / this.enterDur), v: this.enterPath.length / this.enterDur };
     }
-    if (this.inCage) return { ...this.cagePose(false), v: 0 };
+    if (this.inCage) {
+      // in gabbia non sta fermo: più è nervoso più si muove
+      const f = cageFidget(this.clock, this.nerv, 0.4);
+      return { ...fidgetPose(this.cagePose(false), f), v: f.v };
+    }
     return { x: this.pre.x, z: this.pre.z, h: this.pre.h, v: this.pre.v };
   }
 
@@ -602,14 +617,11 @@ export class FinalScene implements Scene {
     if (this.phase !== 'prestart') return null;
     const r = this.rv;
     const c = this.cagePose(true);
-    if (r.enterT >= 0) {
-      const u = Math.min(1, r.enterT / 2.4);
-      const e = u * u * (3 - 2 * u);
-      let dh = c.h - r.from.h;
-      dh = Math.atan2(Math.sin(dh), Math.cos(dh));
-      return { x: r.from.x + (c.x - r.from.x) * e, z: r.from.z + (c.z - r.from.z) * e, h: r.from.h + dh * Math.min(1, u * 1.6), v: 1.6 };
+    if (r.enterT >= 0 && r.path) return { ...r.path.at(r.enterT / r.enterDur), v: r.path.length / r.enterDur };
+    if (r.in) {
+      const f = cageFidget(this.clock, r.nerv, 2.1);
+      return { ...fidgetPose(c, f), v: f.v };
     }
-    if (r.in) return { ...c, v: 0 };
     // fuori: gira piano su sé stesso, al passo
     const a = this.clock * 0.25;
     return { x: r.x + Math.cos(a) * 1.2, z: r.z + Math.sin(a) * 1.2, h: a + Math.PI / 2, v: 1.2 };
@@ -1193,8 +1205,41 @@ export class FinalScene implements Scene {
     }];
   }
 
+  private readonly eyeCam = new EyeCam();
+  private readonly eyeBlend = new EyeBlend();
+
+  /** Mira in soggettiva: la telecamera negli occhi del cavaliere. true = telecamera già sistemata. */
+  private eyeCamera(dt: number): boolean {
+    if (!this.aim || (this.phase !== 'run' && this.phase !== 'outcome') || getAimView() !== 'occhi') {
+      this.eyeBlend.stop();
+      return false;
+    }
+    const cam = this.game.world.camera;
+    const pos = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    const shake = this.impactHit && this.impactT >= 0 && this.impactT < 0.3 ? (0.3 - this.impactT) / 0.3 : 0;
+    if (this.eyeBlend.t < 0) this.eyeCam.reset();
+    const target = this.game.world.finalDisks[0].getWorldPosition(new THREE.Vector3());
+    const e = this.eyeBlend.step(dt, this.camPos, this.camLook, cam.fov);
+    const fov = this.eyeBlend.apply(e, pos, look, this.eyeCam.view(this.meRider, target, dt, pos, look, shake));
+    this.camPos.copy(pos);
+    this.camLook.copy(look);
+    cam.position.copy(pos);
+    cam.lookAt(look);
+    cam.fov = fov;
+    cam.updateProjectionMatrix();
+    this.camInit = true;
+    this.camCut = false;
+    if (this.impactT >= IMPACT_DUR) this.impactT += dt;
+    this.camHeading = this.mh;
+    this.game.world.followShadow(this.mx, this.mz);
+    this.game.world.focus = !this.aim.resolved ? pos.distanceTo(look) : null;
+    return true;
+  }
+
   private updateCamera(dt: number): void {
     const cam = this.game.world.camera;
+    if (this.eyeCamera(dt)) return;
     if (!this.camHInit) {
       this.camHeading = this.mh;
       this.camHInit = true;
