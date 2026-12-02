@@ -15,7 +15,10 @@ export interface Person {
 
 const PART = { shirt: 0, pants: 1, skin: 2, hair: 3 };
 
-/** Una persona seduta che guarda verso +z (circa 200 triangoli). */
+/**
+ * Una persona seduta che guarda verso +z, leggera (circa 110 triangoli: dalla pista non si vede la differenza,
+ * ma sono quasi duemila persone). Niente facce nascoste: busto e braccia senza tappi, gambe senza il lato dietro.
+ */
 function personGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const add = (g: THREE.BufferGeometry, part: number, arm = 0) => {
@@ -28,31 +31,70 @@ function personGeometry(): THREE.BufferGeometry {
   };
   // bacino e cosce (sedute, in avanti)
   add(new THREE.BoxGeometry(0.34, 0.14, 0.44).translate(0, 0.07, 0.12), PART.pants);
-  // gambe giù dal ginocchio
-  for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.11, 0.42, 0.12).translate(s * 0.09, -0.15, 0.32), PART.pants);
-  // busto
-  add(new THREE.CylinderGeometry(0.16, 0.15, 0.5, 7).scale(1, 1, 0.72).translate(0, 0.38, 0), PART.shirt);
-  // braccia lungo i fianchi, un po' in avanti (aArm: si alzano quando si esulta)
+  // gambe giù dal ginocchio (prismi a 4 lati, aperti sopra e sotto)
+  for (const s of [-1, 1]) add(new THREE.CylinderGeometry(0.07, 0.065, 0.42, 4, 1, true).rotateY(Math.PI / 4).translate(s * 0.09, -0.15, 0.32), PART.pants);
+  // busto (aperto: sopra c'è la testa, sotto il bacino)
+  add(new THREE.CylinderGeometry(0.16, 0.15, 0.5, 6, 1, true).scale(1, 1, 0.72).translate(0, 0.38, 0), PART.shirt);
+  // spalle: un tappo sopra il busto
+  add(new THREE.CircleGeometry(0.16, 6).rotateX(-Math.PI / 2).scale(1, 1, 0.72).translate(0, 0.63, 0), PART.shirt);
+  // braccia lungo i fianchi, un po' in avanti (aArm: si alzano quando si esulta); la punta è la mano
   for (const s of [-1, 1]) {
-    const arm = new THREE.CylinderGeometry(0.05, 0.045, 0.44, 5).translate(0, -0.22, 0).rotateX(-0.35).translate(s * 0.2, 0.6, 0.02);
+    const arm = new THREE.CylinderGeometry(0.05, 0.04, 0.46, 4, 1, true).translate(0, -0.23, 0).rotateX(-0.35).translate(s * 0.2, 0.6, 0.02);
     add(arm, PART.shirt, s);
-    add(new THREE.SphereGeometry(0.05, 5, 4).translate(0, -0.46, 0).rotateX(-0.35).translate(s * 0.2, 0.6, 0.02), PART.skin, s);
   }
-  // collo e testa, capelli sopra
-  add(new THREE.CylinderGeometry(0.05, 0.055, 0.08, 6).translate(0, 0.67, 0), PART.skin);
-  add(new THREE.SphereGeometry(0.105, 8, 6).scale(0.92, 1.08, 1).translate(0, 0.8, 0.01), PART.skin);
-  add(new THREE.SphereGeometry(0.11, 8, 4, 0, Math.PI * 2, 0, Math.PI * 0.55).translate(0, 0.82, -0.01), PART.hair);
+  // testa e capelli sopra
+  add(new THREE.SphereGeometry(0.11, 6, 4).scale(0.92, 1.12, 1).translate(0, 0.77, 0.01), PART.skin);
+  add(new THREE.SphereGeometry(0.115, 6, 2, 0, Math.PI * 2, 0, Math.PI * 0.5).translate(0, 0.8, -0.01), PART.hair);
   const g = mergeGeometries(parts)!;
   g.computeVertexNormals();
   return g;
 }
 
+/** Spicchi del pubblico (attorno al centro del campo): ognuno si disegna solo se la telecamera lo inquadra. */
+const SECTORS = 16;
+
 const SKIN = ['#f1c9a5', '#e0ac85', '#c68863', '#8d5a3b', '#f5d6bc'];
 const HAIR = ['#2a1d14', '#3b2a1e', '#5a3d25', '#141414', '#8a6a3a', '#bfbfbf', '#a0522d'];
 const PANTS = ['#2b3a55', '#3d4f73', '#1e1e1e', '#5b5448', '#2f4a2f', '#6b6b6b', '#d9d4c8'];
 
-export function buildCrowd(people: Person[], rnd: () => number, uniforms: { uTime: { value: number }; uCheer: { value: number } }): THREE.InstancedMesh {
-  const geo = personGeometry();
+/** Il pubblico: un gruppo di spicchi; density (0…1) toglie a caso una parte delle persone (schermo diviso). */
+export interface Crowd {
+  group: THREE.Group;
+  setDensity(k: number): void;
+}
+
+export function buildCrowd(people: Person[], rnd: () => number, uniforms: { uTime: { value: number }; uCheer: { value: number } }): Crowd {
+  const base = personGeometry();
+  const mat = crowdMaterial(uniforms);
+  // spicchi per angolo attorno al centro; dentro ogni spicchio l'ordine è mescolato, così togliendo le ultime
+  // persone se ne va un po' di pubblico qua e là (non un blocco intero)
+  const buckets: Person[][] = Array.from({ length: SECTORS }, () => []);
+  for (const p of people) {
+    const a = Math.atan2(p.z, p.x);
+    buckets[Math.min(SECTORS - 1, Math.floor(((a + Math.PI) / (Math.PI * 2)) * SECTORS))].push(p);
+  }
+  const group = new THREE.Group();
+  const meshes: THREE.InstancedMesh[] = [];
+  for (const b of buckets) {
+    if (!b.length) continue;
+    for (let i = b.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [b[i], b[j]] = [b[j], b[i]];
+    }
+    const mesh = buildChunk(base, mat, b, rnd);
+    meshes.push(mesh);
+    group.add(mesh);
+  }
+  return {
+    group,
+    setDensity(k: number) {
+      for (const m of meshes) m.count = Math.max(1, Math.round(m.instanceMatrix.count * Math.min(1, Math.max(0, k))));
+    },
+  };
+}
+
+function buildChunk(base: THREE.BufferGeometry, mat: THREE.Material, people: Person[], rnd: () => number): THREE.InstancedMesh {
+  const geo = base.clone();
   const n = people.length;
   const shirt = new Float32Array(n * 3);
   const pants = new Float32Array(n * 3);
@@ -74,6 +116,27 @@ export function buildCrowd(people: Person[], rnd: () => number, uniforms: { uTim
   geo.setAttribute('aPants', new THREE.InstancedBufferAttribute(pants, 3));
   geo.setAttribute('aSkin', new THREE.InstancedBufferAttribute(skin, 3));
   geo.setAttribute('aHair', new THREE.InstancedBufferAttribute(hair, 3));
+  const mesh = new THREE.InstancedMesh(geo, mat, n);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const s = new THREE.Vector3();
+  people.forEach((p, i) => {
+    const k = 0.92 + rnd() * 0.16; // persone di altezze diverse
+    s.set(k, k, k);
+    q.setFromAxisAngle(up, p.yaw + (rnd() - 0.5) * 0.4);
+    m.compose(new THREE.Vector3(p.x, p.y, p.z), q, s);
+    mesh.setMatrixAt(i, m);
+  });
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  // ingombro per il taglio fuori inquadratura (con un margine per i saltelli e le braccia alzate)
+  mesh.computeBoundingSphere();
+  if (mesh.boundingSphere) mesh.boundingSphere.radius += 1;
+  return mesh;
+}
+
+function crowdMaterial(uniforms: { uTime: { value: number }; uCheer: { value: number } }): THREE.Material {
   const mat = new THREE.MeshLambertMaterial();
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = uniforms.uTime;
@@ -116,19 +179,5 @@ export function buildCrowd(people: Person[], rnd: () => number, uniforms: { uTim
       .replace('#include <common>', '#include <common>\nvarying vec3 vPC;')
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vPC;');
   };
-  const mesh = new THREE.InstancedMesh(geo, mat, n);
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
-  const s = new THREE.Vector3();
-  people.forEach((p, i) => {
-    const k = 0.92 + rnd() * 0.16; // persone di altezze diverse
-    s.set(k, k, k);
-    q.setFromAxisAngle(up, p.yaw + (rnd() - 0.5) * 0.4);
-    m.compose(new THREE.Vector3(p.x, p.y, p.z), q, s);
-    mesh.setMatrixAt(i, m);
-  });
-  mesh.castShadow = false;
-  mesh.receiveShadow = true;
-  return mesh;
+  return mat;
 }

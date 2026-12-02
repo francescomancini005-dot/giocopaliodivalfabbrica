@@ -377,8 +377,18 @@ export class Game {
       },
     };
     list.push(viewBtn);
+    // contatore della fluidità (fotogrammi al secondo), per vedere come gira sul proprio computer
+    const fpsLabel = () => (this.perf.show ? 'Contatore FPS: acceso' : 'Contatore FPS: spento');
+    const fpsBtn: Button = {
+      x, y: viewBtn.y + 54, w: 300, h: 40, label: fpsLabel(),
+      onClick: () => {
+        this.perf.show = !this.perf.show;
+        fpsBtn.label = fpsLabel();
+      },
+    };
+    list.push(fpsBtn);
     list.push({
-      x, y: viewBtn.y + 58, w: 300, h: 44, label: 'Menu principale',
+      x, y: fpsBtn.y + 54, w: 300, h: 44, label: 'Menu principale',
       onClick: () => {
         this.paused = false;
         this.scene.dispose?.();

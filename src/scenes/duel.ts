@@ -1,9 +1,9 @@
 // Scontro Diretto in 2, a schermo diviso: a sinistra il Giocatore 1, a destra il Giocatore 2.
-// Ognuno guida il suo cavallo con il suo controller (o con metÃ  tastiera). Le regole sono quelle dello
+// Ognuno guida il suo cavallo con il suo controller (o con metà tastiera). Le regole sono quelle dello
 // Scontro contro il computer: esce dalla gabbia, fa la grande curva senza bandierine e colpisce il dischetto.
-// Chi colpisce per primo prende la prova; colpi insieme o bersaglio mancato da entrambi: 0â€“0, si ripete.
+// Chi colpisce per primo prende la prova; colpi insieme o bersaglio mancato da entrambi: 0–0, si ripete.
 //
-// Il tempo di gara Ã¨ di ciascun giocatore: mentre uno mira (al rallentatore) il suo tempo scorre piÃ¹ piano,
+// Il tempo di gara è di ciascun giocatore: mentre uno mira (al rallentatore) il suo tempo scorre più piano,
 // come nella sfida da soli. Il verdetto confronta i tempi di gara dei due colpi, quindi resta giusto.
 // Il Giocatore 2 corre sul percorso speculare: i conti si fanno "come se" fosse il Giocatore 1 e poi
 // posizione e telecamera si ribaltano rispetto al centro del campo.
@@ -42,8 +42,8 @@ const DISK_CM = 7;
 const TIE_WINDOW = 0.08;
 const COUNTDOWN = 60;
 const NERV_TIME = 26;
-const HW = W / 2; // larghezza di una metÃ  dello schermo (coordinate dell'interfaccia)
-const FOV_K = 1.18; // metÃ  schermo Ã¨ stretta: si allarga un po' l'inquadratura
+const HW = W / 2; // larghezza di una metà dello schermo (coordinate dell'interfaccia)
+const FOV_K = 1.18; // metà schermo è stretta: si allarga un po' l'inquadratura
 
 function angDiff(a: number, b: number): number {
   return Math.atan2(Math.sin(a - b), Math.cos(a - b));
@@ -126,7 +126,7 @@ class Pilot {
   camInit = false;
   camHeading = 0;
   camHInit = false;
-  // messaggi nella propria metÃ 
+  // messaggi nella propria metà
   msg = '';
   msgT = 9;
   fallSaid = false;
@@ -147,7 +147,7 @@ class Pilot {
     this.rider.setLanceSide(1, 'legno');
   }
 
-  /** Dal proprio sistema di riferimento al campo vero (il Giocatore 2 Ã¨ ribaltato rispetto al centro). */
+  /** Dal proprio sistema di riferimento al campo vero (il Giocatore 2 è ribaltato rispetto al centro). */
   toWorld(x: number, z: number): { x: number; z: number } {
     return this.side ? { x: -x, z: -z } : { x, z };
   }
@@ -200,6 +200,8 @@ export class DuelScene implements Scene {
     this.pilots = [new Pilot(0, a, this.cond), new Pilot(1, b, this.cond)];
     this.wins = { [a]: 0, [b]: 0 };
     for (const p of this.pilots) game.world.scene.add(p.rider.root);
+    // la scena si disegna due volte: tribune un po' meno piene (dal campo non si nota)
+    game.world.setCrowdDensity(0.6);
     this.placePeople();
     this.resetProva();
     game.warmUp();
@@ -216,6 +218,7 @@ export class DuelScene implements Scene {
 
   dispose(): void {
     for (const p of this.pilots) releaseRider(p.rider);
+    this.game.world.setCrowdDensity(1);
     for (const p of [this.judge, ...this.crew.flat()]) if (p) releasePerson(p);
     this.judge = null;
     this.crew = [];
@@ -228,8 +231,8 @@ export class DuelScene implements Scene {
   }
 
   /**
-   * "Chi usa cosa": prima del primo via ognuno preme il suo tasto (âœ• sul proprio controller, Spazio o Invio):
-   * il primo che preme Ã¨ il Giocatore 1 (a sinistra), il secondo il Giocatore 2. Resta valido per tutto lo Scontro.
+   * "Chi usa cosa": prima del primo via ognuno preme il suo tasto (✕ sul proprio controller, Spazio o Invio):
+   * il primo che preme è il Giocatore 1 (a sinistra), il secondo il Giocatore 2. Resta valido per tutto lo Scontro.
    */
   private readonly claimed: (ControlSource | null)[] = [null, null];
   private ready = false;
@@ -255,14 +258,23 @@ export class DuelScene implements Scene {
 
   private setReady(): void {
     this.ready = true;
+    this.readyT = 0;
     this.countdown = COUNTDOWN;
+    // il tasto premuto per farsi riconoscere non vale anche come "entra in gabbia": serve una nuova pressione
+    this.pilots.forEach((p, i) => {
+      p.src = this.claimed[i]!;
+      p.actionHeld = typeof p.src === 'number' ? false : key(actionKeyFor(p.src));
+    });
     this.game.sfx.beep(true);
   }
+
+  /** Secondi da quando si è deciso chi usa cosa (subito dopo non si entra in gabbia). */
+  private readyT = 0;
 
   private srcName(s: ControlSource | null): string {
     if (s === null) return '';
     if (typeof s === 'number') return `Controller ${s + 1}`;
-    return s === 'wasd' ? 'Tastiera W A S D Â· Spazio' : 'Tastiera frecce Â· Invio';
+    return s === 'wasd' ? 'Tastiera W A S D · Spazio' : 'Tastiera frecce · Invio';
   }
 
   /** Chi usa cosa: quello scelto all'inizio; prima, in automatico. */
@@ -274,7 +286,7 @@ export class DuelScene implements Scene {
     this.autoControls();
   }
 
-  /** In automatico: due controller, oppure un controller e la tastiera, oppure la tastiera divisa a metÃ . */
+  /** In automatico: due controller, oppure un controller e la tastiera, oppure la tastiera divisa a metà. */
   private autoControls(): void {
     const n = input.pads.length;
     const [a, b] = this.pilots;
@@ -418,7 +430,7 @@ export class DuelScene implements Scene {
           this.crew[p.side]?.[1]?.pullBar();
           this.game.sfx.thud();
           const other = this.pilots[1 - p.side];
-          if (!other.inCage) other.say(`${p.rione.name} Ã¨ entrato in gabbia`);
+          if (!other.inCage) other.say(`${p.rione.name} è entrato in gabbia`);
         }
       }
       if (p.inCage) p.nerv = Math.min(1, p.nerv + (dt * p.horse.calm) / NERV_TIME);
@@ -475,7 +487,7 @@ export class DuelScene implements Scene {
     }
   }
 
-  /** Posa (nel proprio sistema) quando il cavallo non Ã¨ sul percorso: fuori, mentre entra, in gabbia prima del via. */
+  /** Posa (nel proprio sistema) quando il cavallo non è sul percorso: fuori, mentre entra, in gabbia prima del via. */
   private prePose(p: Pilot): { x: number; z: number; h: number; v: number } | null {
     const onPath = this.phase !== 'prestart' && !(p.late && p.holdT > 0 && p.enterT >= 0);
     if (onPath) return null;
@@ -492,7 +504,9 @@ export class DuelScene implements Scene {
 
   /** Tasto "azione" di un giocatore: entra in gabbia prima del via, colpisce al bersaglio. */
   private action(p: Pilot): void {
-    if (this.phase === 'prestart') this.enterCage(p);
+    if (this.phase === 'prestart') {
+      if (this.readyT >= 0.5) this.enterCage(p);
+    }
     else if ((this.phase === 'run' || this.phase === 'outcome') && p.aim && !p.aim.resolved) this.shoot(p, false);
   }
 
@@ -534,6 +548,7 @@ export class DuelScene implements Scene {
   update(dt: number): void {
     this.clock += dt;
     this.phaseT += dt;
+    if (this.ready) this.readyT += dt;
     this.assignControls();
     this.judge?.update(dt);
     for (const pair of this.crew) for (const q of pair) q.update(dt);
@@ -545,7 +560,7 @@ export class DuelScene implements Scene {
     if (this.phase !== 'pause') this.keyboardActions();
     this.game.world.fxScale = 1;
     if (this.phase === 'prestart') {
-      // finchÃ© non si Ã¨ deciso chi usa cosa il tempo Ã¨ fermo
+      // finché non si è deciso chi usa cosa il tempo è fermo
       if (this.ready) this.updatePrestart(dt);
     } else if (this.phase === 'run' || this.phase === 'outcome') {
       for (const p of this.pilots) this.updatePilot(p, dt);
@@ -664,7 +679,7 @@ export class DuelScene implements Scene {
         p.dq = 'Caduta del cavaliere';
         this.game.sfx.thud();
         this.game.sfx.gasp(0.3);
-        p.say('CADUTA! Il cavaliere Ã¨ a terra');
+        p.say('CADUTA! Il cavaliere è a terra');
         p.rider.fall(p.yawRate >= 0 ? -1 : 1, p.v);
       } else {
         p.stumbleT = 3;
@@ -750,7 +765,7 @@ export class DuelScene implements Scene {
     a.kx = Math.max(-5, Math.min(5, a.kx + c.steer * dt * 4));
     const wind = windDrift(this.cond, this.clock, true);
     if (c.aim) {
-      // L2 tenuto: la lancia segue la levetta, con un po' di ritardo e metÃ  del tremolio
+      // L2 tenuto: la lancia segue la levetta, con un po' di ritardo e metà del tremolio
       if (!a.stick) {
         a.mx = a.tipX - a.cx;
         a.my = a.tipY;
@@ -815,7 +830,7 @@ export class DuelScene implements Scene {
       if (p.dq && !p.fallSaid) {
         p.fallSaid = true;
         const other = this.pilots[1 - p.side];
-        if (!other.done) other.say(p.rider.fallen ? `${p.rione.name} Ã¨ caduto! Colpisci per prendere il punto` : `${p.rione.name}: ${p.dq}. Colpisci per prendere il punto`);
+        if (!other.done) other.say(p.rider.fallen ? `${p.rione.name} è caduto! Colpisci per prendere il punto` : `${p.rione.name}: ${p.dq}. Colpisci per prendere il punto`);
       }
     }
   }
@@ -824,7 +839,7 @@ export class DuelScene implements Scene {
     if (this.outcome) return;
     if (this.pilots.some((p) => p.rider.fallen && p.rider.fallTime < 4.5)) return;
     const [a, b] = this.pilots;
-    // "Ã¨ giÃ  oltre" l'istante T: ha giÃ  tirato (o Ã¨ fuori gara), oppure il suo tempo di gara l'ha superato
+    // "è già oltre" l'istante T: ha già tirato (o è fuori gara), oppure il suo tempo di gara l'ha superato
     const past = (p: Pilot, t: number) => p.done || p.t >= t;
     let winner: Pilot | null | undefined;
     let msg = '';
@@ -929,7 +944,7 @@ export class DuelScene implements Scene {
   }
 
   /** Telecamera di un giocatore (calcolata nel suo sistema, poi portata nel campo). */
-  /** Mira in soggettiva per un giocatore. true = telecamera giÃ  sistemata. */
+  /** Mira in soggettiva per un giocatore. true = telecamera già sistemata. */
   private eyeCamera(p: Pilot, dt: number): boolean {
     if (!p.aim || (this.phase !== 'run' && this.phase !== 'outcome') || getAimView() !== 'occhi') {
       p.eyeBlend.stop();
@@ -940,7 +955,7 @@ export class DuelScene implements Scene {
     const shake = p.impactHit && p.impactT >= 0 && p.impactT < 0.3 ? (0.3 - p.impactT) / 0.3 : 0;
     if (p.eyeBlend.t < 0) p.eyeCam.reset();
     const target = this.game.world.finalDisks[p.side].getWorldPosition(new THREE.Vector3());
-    // camPos/camLook sono giÃ  nel campo vero (come la telecamera)
+    // camPos/camLook sono già nel campo vero (come la telecamera)
     const e = p.eyeBlend.step(dt, p.camPos, p.camLook, p.cam.fov);
     const fov = p.eyeBlend.apply(e, pos, look, p.eyeCam.view(p.rider, target, dt, pos, look, shake) * 1.1);
     p.camPos.copy(pos);
@@ -981,7 +996,7 @@ export class DuelScene implements Scene {
       look.set(p.mx + fx * 7, 1.0, p.mz + fz * 7);
       fov = 55;
     } else if (this.phase === 'pause' || (this.phase === 'outcome' && !p.aim)) {
-      // giro lento sopra il centro (uguale per tutti e due, giÃ  nel campo)
+      // giro lento sopra il centro (uguale per tutti e due, già nel campo)
       const a = this.clock * 0.15 + p.side * Math.PI;
       pos.set(Math.cos(a) * 17, 7, Math.sin(a) * 17);
       look.set(0, 1.8, 0);
@@ -1041,7 +1056,7 @@ export class DuelScene implements Scene {
       this.drawHalf(g, p);
       g.restore();
     }
-    // linea che divide le due metÃ 
+    // linea che divide le due metà
     g.fillStyle = 'rgba(12,8,5,0.9)';
     g.fillRect(HW - 2, 0, 4, H);
     g.fillStyle = 'rgba(226,184,74,0.6)';
@@ -1056,7 +1071,7 @@ export class DuelScene implements Scene {
     g.fillRect(0, 0, W, H);
     parchment(g, 150, 110, 660, 330);
     text(g, 'Chi usa cosa?', W / 2, 152, 28, { align: 'center', weight: 'bold' });
-    text(g, 'Premete il vostro tasto: âœ• sul vostro controller, oppure Spazio (W A S D) o Invio (frecce)', W / 2, 180, 13, { align: 'center', font: SANS, color: COL.ink });
+    text(g, 'Premete il vostro tasto: ✕ sul vostro controller, oppure Spazio (W A S D) o Invio (frecce)', W / 2, 180, 13, { align: 'center', font: SANS, color: COL.ink });
     const next = this.claimed.indexOf(null);
     this.pilots.forEach((p, i) => {
       const x = i === 0 ? 180 : 490;
@@ -1071,13 +1086,13 @@ export class DuelScene implements Scene {
       g.roundRect(x + 14, y + 12, 96, 20, 10);
       g.fill();
       text(g, `GIOCATORE ${i + 1}`, x + 62, y + 23, 10.5, { color: '#1c1208', align: 'center', baseline: 'middle', font: SANS, weight: '800' });
-      text(g, i === 0 ? 'â—€ metÃ  sinistra' : 'metÃ  destra â–¶', x + 276, y + 26, 12, { align: 'right', font: SANS, color: COL.goldDark, weight: '700' });
+      text(g, i === 0 ? '◀ metà sinistra' : 'metà destra ▶', x + 276, y + 26, 12, { align: 'right', font: SANS, color: COL.goldDark, weight: '700' });
       drawShield(g, x + 40, y + 76, 40, p.rione);
       text(g, p.rione.name, x + 76, y + 82, 22, { weight: 'bold' });
-      const line = got !== null ? `âœ“ ${this.srcName(got)}` : i === next ? 'Premi ora il tuo tasto!' : 'Aspetta il tuo turnoâ€¦';
+      const line = got !== null ? `✓ ${this.srcName(got)}` : i === next ? 'Premi ora il tuo tasto!' : 'Aspetta il tuo turno…';
       text(g, line, x + 145, y + 128, 15, { align: 'center', font: SANS, weight: '700', color: got !== null ? COL.good : i === next ? COL.goldDark : COL.dim });
     });
-    text(g, 'Il primo che preme Ã¨ il Giocatore 1, il secondo il Giocatore 2', W / 2, 372, 12, { align: 'center', font: SANS, color: COL.goldDark });
+    text(g, 'Il primo che preme è il Giocatore 1, il secondo il Giocatore 2', W / 2, 372, 12, { align: 'center', font: SANS, color: COL.goldDark });
     drawButton(g, this.autoBtn);
   }
 
@@ -1093,8 +1108,8 @@ export class DuelScene implements Scene {
     g.lineWidth = 1.5;
     g.stroke();
     g.restore();
-    text(g, `${this.wins[a.rione.id]} â€“ ${this.wins[b.rione.id]}`, W / 2, 44, 24, { color: '#fff', align: 'center', weight: 'bold' });
-    text(g, `${this.practice ? 'ALLENAMENTO Â· ' : ''}PROVA ${this.prova}`, W / 2, 17, 10, { color: COL.gold, align: 'center', font: SANS, weight: '700', spacing: 1.5, baseline: 'middle' });
+    text(g, `${this.wins[a.rione.id]} – ${this.wins[b.rione.id]}`, W / 2, 44, 24, { color: '#fff', align: 'center', weight: 'bold' });
+    text(g, `${this.practice ? 'ALLENAMENTO · ' : ''}PROVA ${this.prova}`, W / 2, 17, 10, { color: COL.gold, align: 'center', font: SANS, weight: '700', spacing: 1.5, baseline: 'middle' });
     if (this.phase === 'prestart') {
       const secs = Math.ceil(this.countdown);
       text(g, `0:${String(secs).padStart(2, '0')}`, W / 2, 78, 24, { color: this.countdown <= 10 ? '#ff7676' : COL.gold, align: 'center', weight: '700', font: SANS });
@@ -1119,11 +1134,11 @@ export class DuelScene implements Scene {
         }
       }
       parchment(g, 260, 120, 440, 340);
-      text(g, over ? 'Lo Scontro Diretto Ã¨ deciso!' : 'Breve pausa', W / 2, 168, 28, { align: 'center', weight: 'bold' });
+      text(g, over ? 'Lo Scontro Diretto è deciso!' : 'Breve pausa', W / 2, 168, 28, { align: 'center', weight: 'bold' });
       text(g, this.outcome?.text ?? '', W / 2, 200, 16, { align: 'center', font: SANS, color: COL.goldDark, maxWidth: 400 });
       drawShield(g, 360, 280, 70, a.rione);
       drawShield(g, 600, 280, 70, b.rione);
-      text(g, `${this.wins[a.rione.id]} â€“ ${this.wins[b.rione.id]}`, W / 2, 296, 54, { align: 'center', weight: 'bold' });
+      text(g, `${this.wins[a.rione.id]} – ${this.wins[b.rione.id]}`, W / 2, 296, 54, { align: 'center', weight: 'bold' });
       text(g, `${a.rione.name} (G1)`, 360, 348, 18, { align: 'center', weight: 'bold' });
       text(g, `${b.rione.name} (G2)`, 600, 348, 18, { align: 'center', weight: 'bold' });
       for (const bb of this.buttons) drawButton(g, bb);
@@ -1132,17 +1147,17 @@ export class DuelScene implements Scene {
 
   /** Comandi del giocatore, scritti in breve. */
   private controlsLabel(p: Pilot, aiming: boolean): string {
-    if (typeof p.src === 'number') return aiming ? 'L2 + levetta mira Â· â–¡ colpisce Â· R1 allunga' : 'R2 sprona Â· â—‹ frena Â· levetta gira';
-    if (p.src === 'wasd') return aiming ? 'A/D mira Â· SPAZIO colpisce Â· E allunga' : 'W sprona Â· S frena Â· A/D gira';
-    return aiming ? 'â†/â†’ mira Â· INVIO colpisce Â· SHIFT DX allunga' : 'â†‘ sprona Â· â†“ frena Â· â†/â†’ gira';
+    if (typeof p.src === 'number') return aiming ? 'L2 + levetta mira · □ colpisce · R1 allunga' : 'R2 sprona · ○ frena · levetta gira';
+    if (p.src === 'wasd') return aiming ? 'A/D mira · SPAZIO colpisce · E allunga' : 'W sprona · S frena · A/D gira';
+    return aiming ? '←/→ mira · INVIO colpisce · SHIFT DX allunga' : '↑ sprona · ↓ frena · ←/→ gira';
   }
 
   private sourceLabel(p: Pilot): string {
-    if (typeof p.src === 'number') return `Controller ${p.src + 1} Â· âœ• entra in gabbia`;
-    return p.src === 'wasd' ? 'Tastiera W A S D Â· SPAZIO entra in gabbia' : 'Tastiera frecce Â· INVIO entra in gabbia';
+    if (typeof p.src === 'number') return `Controller ${p.src + 1} · ✕ entra in gabbia`;
+    return p.src === 'wasd' ? 'Tastiera W A S D · SPAZIO entra in gabbia' : 'Tastiera frecce · INVIO entra in gabbia';
   }
 
-  /** MetÃ  schermo di un giocatore (coordinate locali: 0â€¦HW). */
+  /** Metà schermo di un giocatore (coordinate locali: 0…HW). */
   private drawHalf(g: CanvasRenderingContext2D, p: Pilot): void {
     const r = p.rione;
     const right = p.side === 1;
@@ -1154,15 +1169,20 @@ export class DuelScene implements Scene {
     text(g, `${r.name}`, right ? HW - 46 : 46, 28, 20, { color: '#fff', weight: 'bold', align: right ? 'right' : 'left' });
     text(g, `GIOCATORE ${p.side + 1}`, right ? HW - 46 : 46, 40, 9, { color: p.side ? '#7fd0ff' : COL.gold, weight: '800', font: SANS, spacing: 1.5, align: right ? 'right' : 'left' });
     drawFlagCount(g, p.flags, right ? HW - 150 : 150, 26, `${p.flags}/2`);
-    // bandierine abbattute: âˆ’10 sopra il punto
+    // bandierine abbattute: −10 sopra il punto
     const v = new THREE.Vector3();
     for (const q of p.popups) {
       v.set(q.x, 1.5, q.z).project(p.cam);
       if (v.z < 1) drawPenaltyPopup(g, ((v.x + 1) / 2) * HW, ((1 - v.y) / 2) * H, q.t);
     }
+    const other = this.pilots[1 - p.side];
     if (this.phase === 'prestart') {
-      const st = p.inCage ? 'In gabbia' : p.enterT >= 0 ? 'Sta entrandoâ€¦' : 'Fuori dalla gabbia';
+      const st = p.inCage ? 'In gabbia' : p.enterT >= 0 ? 'Sta entrando…' : 'Fuori dalla gabbia';
       text(g, st, HW / 2, 120, 22, { color: '#fff', align: 'center', weight: 'bold', shadow: true, font: SANS });
+      // dove si trova l'avversario
+      const os = other.inCage ? 'in gabbia' : other.enterT >= 0 ? 'sta entrando' : 'fuori';
+      text(g, `${other.rione.name}: ${os}`, HW / 2, 98, 14, { color: other.inCage ? '#ffd27a' : '#cbb994', align: 'center', weight: '700', shadow: true, font: SANS });
+      if (p.inCage && !other.inCage) text(g, `Aspetta ${other.rione.name}…`, HW / 2, 176, 14, { color: '#fff', align: 'center', shadow: true, font: SANS });
       if (p.inCage) {
         g.fillStyle = 'rgba(12,8,5,0.7)';
         g.fillRect(HW / 2 - 100, 134, 200, 20);
@@ -1172,14 +1192,29 @@ export class DuelScene implements Scene {
       } else if (p.enterT < 0) {
         g.fillStyle = 'rgba(12,8,5,0.78)';
         g.beginPath();
-        g.roundRect(HW / 2 - 200, 440, 400, 62, 10);
+        g.roundRect(HW / 2 - 215, 424, 430, 98, 10);
         g.fill();
-        text(g, this.sourceLabel(p), HW / 2, 464, 14, { color: COL.gold, align: 'center', weight: '700', font: SANS });
-        text(g, 'Si parte quando siete dentro tutti e due', HW / 2, 488, 12, { color: '#fff', align: 'center', font: SANS });
+        text(g, this.sourceLabel(p), HW / 2, 448, 15, { color: COL.gold, align: 'center', weight: '700', font: SANS });
+        text(g, `Per muoverti: ${this.controlsLabel(p, false)}`, HW / 2, 471, 13, { color: '#fff', align: 'center', weight: '600', font: SANS });
+        text(g, "Entra all'ultimo: il cavallo resta calmo", HW / 2, 492, 12, { color: '#cbb994', align: 'center', font: SANS });
+        text(g, 'Si parte quando siete dentro tutti e due', HW / 2, 511, 12, { color: '#cbb994', align: 'center', font: SANS });
       }
     }
     if (this.phase === 'run' && p.holdT > 0) {
       text(g, p.late ? 'In ritardo: entri adesso!' : 'Il cavallo si impenna!', HW / 2, 200, 24, { color: '#ff8a5b', align: 'center', weight: '700', shadow: true, font: SANS });
+    } else if (this.phase === 'run' && p.t < 1.6 && !p.aim) {
+      // il via: grande, poi l'obiettivo
+      g.globalAlpha = Math.min(1, (1.6 - p.t) * 2);
+      text(g, 'VIA!', HW / 2, 230, 64, { color: COL.gold, align: 'center', baseline: 'middle', weight: 'bold', shadow: true });
+      text(g, 'Curva senza bandierine, poi colpisci il bersaglio prima di lui', HW / 2, 280, 13, { color: '#fff', align: 'center', weight: '600', shadow: true, font: SANS, maxWidth: HW - 30 });
+      g.globalAlpha = 1;
+    }
+    // il verdetto della prova, per ciascuno
+    if (this.outcome && this.phase === 'outcome' && !p.aim) {
+      const mine = this.outcome.winner === r.id;
+      const none = this.outcome.winner === null;
+      const msg = mine ? 'PUNTO PER TE!' : none ? 'Nessun punto' : `Punto a ${other.rione.name}`;
+      text(g, msg, HW / 2, 190, 30, { color: mine ? '#7dff8a' : none ? '#ffffff' : '#ff8a8a', align: 'center', weight: 'bold', shadow: true, font: SANS });
     }
     if (p.aim) this.drawAim(g, p, p.aim);
     if (this.phase === 'run' && !p.aim) {
@@ -1199,12 +1234,9 @@ export class DuelScene implements Scene {
       g.fill();
       g.fillStyle = st < 0.35 ? '#e53935' : st < 0.6 ? '#f2c40c' : '#4caf50';
       g.fillRect(20, 473, 168 * st, 10);
-      text(g, st < 0.35 ? 'Fiato Â· STANCO' : `Fiato Â· ${p.horse.name}`, 104, 482, 10, { color: '#fff', align: 'center', weight: 'bold', font: SANS, shadow: true });
-      // dove si trova l'avversario
-      const other = this.pilots[1 - p.side];
-      const lead = (p.d - other.d) / Math.max(1, p.v);
-      const ahead = other.dq ? `${other.rione.name} fuori gara` : Math.abs(lead) < 0.15 ? 'Appaiati' : lead > 0 ? 'Sei avanti' : `${other.rione.name} avanti`;
-      text(g, ahead, HW - 16, 508, 14, { color: '#fff', align: 'right', weight: 'bold', font: SANS, shadow: true });
+      text(g, st < 0.35 ? 'Fiato · STANCO' : `Fiato · ${p.horse.name}`, 104, 482, 10, { color: '#fff', align: 'center', weight: 'bold', font: SANS, shadow: true });
+      // dove si trova l'avversario: le due strade verso il bersaglio, con i due scudi
+      this.drawRaceBar(g, p, other);
       text(g, this.controlsLabel(p, false), HW / 2, 532, 12, { color: '#fff', align: 'center', weight: 'bold', shadow: true, font: SANS });
       if (p.innerWarn > 0.3 || (p.v > VTURN + 0.3 && finalPoint(p.d + 8, 0, false).turn)) {
         g.globalAlpha = 0.65 + 0.35 * Math.sin(this.clock * 12);
@@ -1220,6 +1252,35 @@ export class DuelScene implements Scene {
     }
   }
 
+  /** Chi è avanti: barra con i due scudi verso il bersaglio e la scritta. */
+  private drawRaceBar(g: CanvasRenderingContext2D, p: Pilot, other: Pilot): void {
+    const w = 220;
+    const x0 = HW / 2 - w / 2;
+    const y0 = 62;
+    g.save();
+    g.fillStyle = 'rgba(25,16,8,0.7)';
+    g.beginPath();
+    g.roundRect(x0 - 8, y0 - 10, w + 16, 46, 8);
+    g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.25)';
+    g.fillRect(x0, y0 + 4, w, 3);
+    g.fillStyle = COL.gold;
+    g.fillRect(x0 + w - 2, y0 - 4, 4, 18);
+    g.restore();
+    const me = Math.min(1, p.d / FINAL_PATH.targetD);
+    const ov = Math.min(1, other.d / FINAL_PATH.targetD);
+    drawShield(g, x0 + w * ov, y0 + 5, 16, other.rione);
+    drawShield(g, x0 + w * me, y0 + 5, 16, p.rione);
+    const lead = (p.d - other.d) / Math.max(1, p.v);
+    const ahead = other.dq ? `${other.rione.name} fuori gara` : Math.abs(lead) < 0.15 ? 'Appaiati' : lead > 0 ? 'Sei avanti' : `${other.rione.name} avanti`;
+    text(g, ahead, HW / 2, y0 + 30, 12, { color: lead > 0.15 ? '#7dff8a' : '#fff', align: 'center', weight: 'bold', font: SANS, shadow: true });
+  }
+
+  /** Tasto per allungarsi, per la scritta della barra della distanza. */
+  private reachKey(p: Pilot): string {
+    return typeof p.src === 'number' ? 'R1' : p.src === 'wasd' ? 'E' : 'SHIFT DX';
+  }
+
   private drawAim(g: CanvasRenderingContext2D, p: Pilot, a: Aim): void {
     const gr = g.createRadialGradient(HW / 2, H / 2, H * 0.3, HW / 2, H / 2, H * 0.8);
     gr.addColorStop(0, 'rgba(0,0,0,0)');
@@ -1231,9 +1292,9 @@ export class DuelScene implements Scene {
       return;
     }
     // distanza dal bersaglio: gialla = solo allungandosi, verde = con la lancia normale
-    const x0 = HW / 2 - 120;
+    const x0 = HW / 2 - 165;
     const y0 = 60;
-    const w = 240;
+    const w = 220; // a destra resta posto per "ALLUNGO (tasto)"
     const left = Math.max(0, FINAL_PATH.targetD - p.d);
     const px = (m: number) => x0 + w * (1 - Math.min(REACH_WINDOW, m) / REACH_WINDOW);
     const zone = AIM_WINDOW * diff().zone;
@@ -1247,7 +1308,11 @@ export class DuelScene implements Scene {
     g.fillRect(px(zone), y0, x0 + w - px(zone), 12);
     g.fillStyle = '#fff';
     g.fillRect(px(left) - 1.5, y0 - 2, 3, 16);
-    text(g, left <= zone ? 'ORA!' : 'ALLUNGO', x0 + w + 12, y0 + 11, 13, { color: left <= zone ? '#7dff8a' : '#ffd27a', weight: 'bold', font: SANS, shadow: true });
+    text(g, left <= zone ? 'ORA!' : `ALLUNGO (${this.reachKey(p)})`, x0 + w + 12, y0 + 11, 13, { color: left <= zone ? '#7dff8a' : '#ffd27a', weight: 'bold', font: SANS, shadow: true });
+    // il bersaglio e l'avversario
+    const oth = this.pilots[1 - p.side];
+    const oLeft = Math.max(0, FINAL_PATH.targetD - oth.d);
+    text(g, oth.shotDone ? `IL BERSAGLIO! · ${oth.rione.name} ha già colpito` : `IL BERSAGLIO! · ${oth.rione.name} a ${oLeft.toFixed(0)} m`, HW / 2, y0 + 34, 13, { color: COL.parchment, align: 'center', weight: 'bold', font: SANS, shadow: true });
     // mirino sul dischetto
     const q = this.tipWorld(p, a).project(p.cam);
     const x = ((q.x + 1) / 2) * HW;

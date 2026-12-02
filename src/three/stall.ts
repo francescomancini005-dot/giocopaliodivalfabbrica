@@ -4,11 +4,42 @@
 // Animazioni: la sbarra dietro si abbassa quando il cavallo è entrato (da lì non si esce),
 // le ante si spalancano di scatto con un rimbalzo, la gabbia trema quando il cavallo nervoso la urta.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const W = 0.95; // mezza larghezza interna
 const X0 = -1.75; // dietro
 const X1 = 1.3; // davanti
 const H = 2.1; // altezza dei montanti
+
+/** Unisce i figli diretti di un gruppo che hanno lo stesso materiale (e le stesse ombre) in un solo oggetto. */
+function mergeByMaterial(group: THREE.Object3D): void {
+  const buckets = new Map<string, THREE.Mesh[]>();
+  for (const o of group.children) {
+    if (!(o instanceof THREE.Mesh) || o.children.length) continue;
+    const m = o.material as THREE.Material;
+    const key = `${m.uuid}|${o.castShadow}|${o.receiveShadow}`;
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key)!.push(o);
+  }
+  for (const list of buckets.values()) {
+    if (list.length < 2) continue;
+    const geos = list.map((o) => {
+      o.updateMatrix();
+      const ge = o.geometry.clone().applyMatrix4(o.matrix);
+      return ge.index ? ge.toNonIndexed() : ge;
+    });
+    const merged = mergeGeometries(geos);
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, list[0].material);
+    mesh.castShadow = list[0].castShadow;
+    mesh.receiveShadow = list[0].receiveShadow;
+    for (const o of list) {
+      group.remove(o);
+      o.geometry.dispose();
+    }
+    group.add(mesh);
+  }
+}
 
 interface Spring {
   a: number; // angolo attuale
@@ -102,6 +133,8 @@ export class Stall {
       this.bar.add(ring);
     }
     g.add(this.bar);
+    // meno pezzi da disegnare: dentro ogni parte (telaio, ante, sbarra) si uniscono quelli con lo stesso materiale
+    for (const part of [g, this.leafL, this.leafR, this.bar]) mergeByMaterial(part);
     this.apply();
   }
 

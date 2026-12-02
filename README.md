@@ -65,7 +65,11 @@ Nel menu, in alto a destra, **Giocatori: 2** (solo sul computer: sul telefono si
 - **un controller**: il Giocatore 1 usa la tastiera (W A S D, Spazio, E), il Giocatore 2 il controller;
 - **nessun controller**: Giocatore 1 con W A S D · Spazio (gabbia e colpo) · E (allunga), Giocatore 2 con le frecce · Invio · Shift destro.
 
-Mentre uno mira, solo il suo tempo scorre al rallentatore: il verdetto confronta i tempi di gara dei due colpi, quindi resta giusto. Nello schermo diviso la grafica rinuncia agli effetti a schermo intero (le due inquadrature pesano il doppio).
+Il tasto premuto per farsi riconoscere non fa entrare in gabbia: ognuno gira libero per il campo e entra quando vuole, con una nuova pressione. Ogni metà dello schermo ha tutte le sue indicazioni: i propri comandi (per muoversi, per entrare, per mirare), dove si trova l'avversario (fuori, sta entrando, in gabbia), il nervosismo, il VIA!, la barra di chi è avanti con i due scudi, fiato e velocità, la distanza dal bersaglio con il tasto per allungarsi e quanto manca all'avversario, e alla fine della prova "PUNTO PER TE!" o "Punto a …".
+
+Mentre uno mira, solo il suo tempo scorre al rallentatore: il verdetto confronta i tempi di gara dei due colpi, quindi resta giusto. Nello schermo diviso la grafica rinuncia agli effetti a schermo intero (le due inquadrature pesano il doppio) e sulle tribune c'è un po' meno pubblico.
+
+**Fluidità**: il pubblico è fatto di persone più leggere (circa 110 triangoli invece di 324) divise in 16 spicchi, e si disegnano solo quelli inquadrati; le gabbie sono unite in pochi pezzi. In corsa la scena è passata da circa 766 mila a 295 mila triangoli, nello schermo diviso da 1,6 milioni a meno di 500 mila. Nel menu di pausa "Contatore FPS" mostra i fotogrammi al secondo.
 
 ## Con il controller PlayStation (PC)
 Collega il controller (PS4 o PS5, con il cavo o in Bluetooth) e apri il gioco: in alto a sinistra nel menu compare "Controller collegato". Meglio con Chrome o Edge.

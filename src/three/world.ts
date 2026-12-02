@@ -7,7 +7,7 @@ import { RING_SPECS } from '../rules';
 import { LANE_IN, L, R, RAIL_OUT, S, S_MOSSA, S_RINGS, S_SAR, makeFlags, trackPoint } from '../track';
 import { seeded } from '../ui';
 import { buildBackdrop } from './backdrop';
-import { buildCrowd, type Person } from './crowd';
+import { buildCrowd, type Crowd, type Person } from './crowd';
 import { FlagSet, type FlagContact } from './flags';
 import { Stall } from './stall';
 import { pbr, type TimeOfDay } from './graphics';
@@ -111,7 +111,12 @@ export class World {
   /** 'sera' = Palio con i fari del campo accesi. */
   timeOfDay: TimeOfDay = 'giorno';
   private readonly guide: THREE.InstancedMesh;
-  private crowd!: THREE.InstancedMesh;
+  private crowd!: Crowd;
+
+  /** Quante persone sulle tribune (1 = tutte): con lo schermo diviso se ne disegnano meno. */
+  setCrowdDensity(k: number): void {
+    this.crowd?.setDensity(k);
+  }
   private readonly crowdUniforms = { uTime: { value: 0 }, uCheer: { value: 0 } };
   private cheer = 0;
   private t = 0;
@@ -637,7 +642,7 @@ export class World {
       seeds,
       this.crowdUniforms,
     );
-    this.scene.add(this.crowd);
+    this.scene.add(this.crowd.group);
     // bandiere dei rioni sventolate dal pubblico
     const fans = people.filter(() => seeds() < 0.03);
     const flagGeo = new THREE.PlaneGeometry(0.9, 0.6, 6, 1);
