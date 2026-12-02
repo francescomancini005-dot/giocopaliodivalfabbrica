@@ -11,6 +11,10 @@ export const input = {
   joy: { active: false, id: -1, ox: 0, oy: 0, x: 0, y: 0 },
   /** true quando la scena accetta il joystick (corse e sfide). */
   joyEnabled: false,
+  /** Controller (PlayStation o simili): levetta sinistra, grilletti analogici, ○ e R1. */
+  pad: { connected: false, lx: 0, ly: 0, l2: 0, r2: 0, circle: false, r1: false },
+  /** true quando l'ultimo comando è arrivato dal controller (per mostrare i tasti giusti). */
+  padActive: false,
 };
 
 const JOY_R = 62; // raggio del joystick (coordinate di gioco)
@@ -79,11 +83,14 @@ export function readControls(): Controls {
   const j = input.joy;
   // joystick: su = avanti (sprona), giù = frena/indietro, destra/sinistra = gira (in proporzione)
   const joySteer = j.active ? Math.max(-1, Math.min(1, j.x * 1.3)) : 0;
+  // controller: levetta sinistra = gira (in proporzione), R2 = sprona, ○ = frena, R1 = allungati
+  const p = input.pad;
+  const padSteer = p.connected && p.l2 < 0.3 ? Math.max(-1, Math.min(1, p.lx * 1.2)) : 0;
   return {
-    spur: key('KeyW', 'ArrowUp') || (t && inCircle(TOUCH.go)) || (j.active && j.y < -0.2),
-    brake: key('KeyS', 'ArrowDown') || (t && inCircle(TOUCH.brake)) || (j.active && j.y > 0.45),
-    steer: (right ? 1 : 0) - (left ? 1 : 0) + joySteer,
-    reach: key('KeyE', 'ShiftLeft', 'ShiftRight') || (t && inCircle(TOUCH.reach)),
+    spur: key('KeyW', 'ArrowUp') || (t && inCircle(TOUCH.go)) || (j.active && j.y < -0.2) || p.r2 > 0.25,
+    brake: key('KeyS', 'ArrowDown') || (t && inCircle(TOUCH.brake)) || (j.active && j.y > 0.45) || p.circle,
+    steer: Math.max(-1, Math.min(1, (right ? 1 : 0) - (left ? 1 : 0) + joySteer + padSteer)),
+    reach: key('KeyE', 'ShiftLeft', 'ShiftRight') || (t && inCircle(TOUCH.reach)) || p.r1,
   };
 }
 

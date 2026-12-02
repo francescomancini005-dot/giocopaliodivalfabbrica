@@ -1,4 +1,6 @@
 // Suoni generati dal codice (nessun file audio esterno): zoccoli, colpi, tamburi, chiarine.
+// I colpi e le cadute fanno anche vibrare il controller, se collegato.
+import { rumble } from './gamepad';
 export class Sfx {
   private ctx: AudioContext | null = null;
   private noise: AudioBuffer | null = null;
@@ -99,6 +101,7 @@ export class Sfx {
     this.burst(320, 0.07, vol);
   }
   hit(): void {
+    rumble(0.55, 1, 200);
     this.tone(880, 0.18, 'triangle', 0.25);
     this.tone(1320, 0.3, 'triangle', 0.2, 0.08);
   }
@@ -106,6 +109,7 @@ export class Sfx {
     this.tone(150, 0.3, 'sine', 0.3);
   }
   thud(): void {
+    rumble(1, 0.5, 280);
     this.tone(200, 0.15, 'square', 0.08);
     this.burst(600, 0.15, 0.25);
   }

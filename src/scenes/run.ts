@@ -8,6 +8,7 @@ import { drawSaracinoDisk } from '../diskdraw';
 import type { Game, Scene } from '../game';
 import { HORSES, Stamina, horseBars, type HorseStats } from '../horses';
 import { EV_CHEER, EV_HIT, EV_THRUST, Playback, Recorder, lerp, type BaseFrame } from '../replay';
+import { hint } from '../gamepad';
 import { drawTouchControls, input, isShotTap, readControls } from '../input';
 import { RIONI, type Rione } from '../rioni';
 import {
@@ -760,7 +761,7 @@ export class RunScene implements Scene {
   private mouseCm(a: Aim): { x: number; y: number } | null {
     const h = trackPos(this.sAt(a.target.d), 0).h;
     const cm = (a.target.kind === 'ring' ? RING_VIS : SAR_DISK_VIS) / 100;
-    return mouseTargetCm(this.game.world.camera, this.targetCenter(a.target), new THREE.Vector3(-Math.sin(h), 0, Math.cos(h)), cm);
+    return mouseTargetCm(this.game.world.camera, this.targetCenter(a.target), new THREE.Vector3(-Math.sin(h), 0, Math.cos(h)), cm, a.target.kind === 'ring' ? 5 : 16);
   }
 
   /** Punto del mondo dove si trova la punta della lancia (tip in cm sul bersaglio). */
@@ -1093,6 +1094,10 @@ export class RunScene implements Scene {
 
   up(): void {}
 
+  get aiming(): boolean {
+    return this.phase === 'aim' && !!this.aim && !this.aim.resolved;
+  }
+
   // ---------------------------------------------------------------- disegno
 
   /** "−10" sopra le bandierine abbattute. */
@@ -1155,7 +1160,7 @@ export class RunScene implements Scene {
     g.arc(30, 22, 8, 0, Math.PI * 2);
     g.fill();
     text(g, `REPLAY · il colpo al Saracino · ${['dalla tribuna', 'dal bersaglio', "dall'alto"][this.replayPass]}`, 48, 29, 20, { color: '#fff', weight: 'bold', font: SANS });
-    text(g, input.touchUI ? 'Tocca per saltare' : 'Clic o SPAZIO per saltare', W - 16, H - 16, 15, { color: '#cbb994', align: 'right', font: SANS });
+    text(g, input.touchUI ? 'Tocca per saltare' : hint('Clic o SPAZIO per saltare', '✕ per saltare'), W - 16, H - 16, 15, { color: '#cbb994', align: 'right', font: SANS });
     const slow = this.replaySpeed(this.replay!.t) < 0.2;
     if (slow) text(g, 'RALLENTATORE', W / 2, H - 16, 18, { color: COL.gold, align: 'center', weight: 'bold', font: SANS });
   }
@@ -1218,7 +1223,7 @@ export class RunScene implements Scene {
         W - 92, 262, 70,
       );
       g.globalAlpha = 0.75 + 0.25 * Math.sin(a.t * 9);
-      text(g, input.touchUI ? 'Premi COLPISCI · ◀ ▶ spostano la lancia' : a.mouse ? 'CLIC SINISTRO per colpire!' : 'SPAZIO o clic per colpire · A/D o tasto destro per mirare', W / 2, H - 120, a.mouse ? 30 : 22, {
+      text(g, input.touchUI ? 'Premi COLPISCI · ◀ ▶ spostano la lancia' : hint(a.mouse ? 'CLIC SINISTRO per colpire!' : 'SPAZIO o clic per colpire · A/D o tasto destro per mirare', a.mouse ? '□ per colpire!' : '□ per colpire · tieni L2 e muovi la levetta per mirare'), W / 2, H - 120, a.mouse ? 30 : 22, {
         color: '#fff', align: 'center', baseline: 'middle', weight: 'bold', shadow: true, font: SANS,
       });
       g.globalAlpha = 1;
@@ -1295,7 +1300,7 @@ export class RunScene implements Scene {
     }
     this.drawGauge(g);
     if (!input.touchUI && (this.phase === 'run' || this.phase === 'intro')) {
-      text(g, 'W sprona · S frena · A/D sterza · al bersaglio: tasto destro mira, sinistro colpisce', W / 2, 526, 15, { color: '#fff', align: 'center', weight: 'bold', shadow: true, font: SANS });
+      text(g, hint('W sprona · S frena · A/D sterza · al bersaglio: tasto destro mira, sinistro colpisce', 'R2 sprona · ○ frena · levetta sterza · al bersaglio: L2 mira, □ colpisce · OPTIONS pausa'), W / 2, 526, 15, { color: '#fff', align: 'center', weight: 'bold', shadow: true, font: SANS });
     }
     const s = this.sAt(this.d);
     const inCurve = trackPos(s, 0).curve;

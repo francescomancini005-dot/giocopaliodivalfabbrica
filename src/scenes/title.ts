@@ -1,6 +1,7 @@
 // Menu principale: scelta del rione e della modalità (Palio completo o allenamento su una sola prova).
 import type * as THREE from 'three';
 import type { Game, Scene } from '../game';
+import { input } from '../input';
 import { RIONI, RIONE_IDS } from '../rioni';
 import type { RioneId } from '../rules';
 import { loadAlbo, newTournament } from '../tournament';
@@ -170,6 +171,9 @@ export class TitleScene implements Scene {
     RIONE_IDS.forEach((id, i) => this.drawCard(g, id, this.cardX(i)));
 
     for (const b of this.buttons) drawButton(g, b);
+    if (input.pad.connected) {
+      text(g, '🎮 Controller collegato · ◀ ▶ rione · croce per i pulsanti · ✕ conferma', 16, 30, 12, { color: COL.parchment, font: SANS, weight: '600', shadow: true });
+    }
     if (this.notice) {
       g.save();
       g.globalAlpha = Math.min(1, 7 - this.noticeT);
@@ -271,6 +275,15 @@ export class TitleScene implements Scene {
   }
 
   up(): void {}
+
+  /** Controller: ◀ ▶ sul pulsante "Palio completo" cambiano il rione. */
+  padNav(dir: 'up' | 'down' | 'left' | 'right', focused: Button | null): boolean {
+    if ((dir !== 'left' && dir !== 'right') || (focused && !focused.primary)) return false;
+    const i = RIONE_IDS.indexOf(this.selected);
+    this.selected = RIONE_IDS[(i + (dir === 'right' ? 1 : RIONE_IDS.length - 1)) % RIONE_IDS.length];
+    this.game.sfx.beep(false);
+    return true;
+  }
 }
 
 /** Schiarisce (k > 0) o scurisce (k < 0) un colore esadecimale. */

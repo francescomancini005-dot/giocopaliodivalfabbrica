@@ -47,9 +47,14 @@ export function pressButtons(buttons: Button[], x: number, y: number): boolean {
   return false;
 }
 
+/** Pulsanti disegnati in questo fotogramma e quello scelto con il controller (croce direzionale). */
+export const uiFocus = { drawn: [] as Button[], focused: null as Button | null };
+
 /** Pulsante: oro pieno (principale) o scuro con filo d'oro; si illumina sotto il mouse. */
 export function drawButton(g: CanvasRenderingContext2D, b: Button): void {
-  const hover = !input.touchUI && hitButton(b, input.mouse.x, input.mouse.y);
+  uiFocus.drawn.push(b);
+  const padFocus = input.padActive && uiFocus.focused === b;
+  const hover = padFocus || (!input.touchUI && !input.padActive && hitButton(b, input.mouse.x, input.mouse.y));
   const r = Math.min(8, b.h / 2);
   g.save();
   g.shadowColor = 'rgba(0,0,0,0.55)';
@@ -83,6 +88,14 @@ export function drawButton(g: CanvasRenderingContext2D, b: Button): void {
   g.lineWidth = b.primary ? 1.5 : hover ? 2 : 1.25;
   g.strokeStyle = b.primary ? '#7a5512' : hover ? '#f0cc6a' : 'rgba(226,184,74,0.75)';
   g.stroke();
+  if (padFocus) {
+    // cornice del pulsante scelto con il controller
+    g.lineWidth = 3;
+    g.strokeStyle = '#fff3c4';
+    g.beginPath();
+    g.roundRect(b.x - 4, b.y - 4, b.w + 8, b.h + 8, r + 3);
+    g.stroke();
+  }
   const size = Math.min(b.primary ? 22 : 19, b.h * 0.46);
   text(g, b.label.toUpperCase(), b.x + b.w / 2, b.y + b.h / 2 + 1, size, {
     weight: '700', align: 'center', baseline: 'middle', font: SANS, spacing: 2,

@@ -1,5 +1,6 @@
 // Mira con il mouse: converte la posizione del cursore in centimetri sul bersaglio.
 import * as THREE from 'three';
+import { padAimCm } from '../gamepad';
 import { input } from '../input';
 import { H, W } from '../ui';
 
@@ -8,7 +9,10 @@ import { H, W } from '../ui';
  * oppure null se non si sta mirando con il tasto destro.
  * center = centro del bersaglio nel mondo, right = direzione "destra" del cavaliere, cm = metri per centimetro a schermo.
  */
-export function mouseTargetCm(camera: THREE.Camera, center: THREE.Vector3, right: THREE.Vector3, cm: number): { x: number; y: number } | null {
+export function mouseTargetCm(camera: THREE.Camera, center: THREE.Vector3, right: THREE.Vector3, cm: number, lim = 5): { x: number; y: number } | null {
+  // controller: L2 tenuto, la lancia segue la levetta sinistra
+  const pad = padAimCm(lim);
+  if (pad) return pad;
   if (!input.mouseAim || input.mouse.x < 0) return null;
   const toScreen = (v: THREE.Vector3) => {
     const p = v.clone().project(camera);

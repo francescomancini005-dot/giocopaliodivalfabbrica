@@ -14,6 +14,7 @@ import { drawAimLens } from '../aimlens';
 import { IMPACT_DUR, impactScale, impactView } from '../three/impactcam';
 import { DIAG, FINAL_LEN, FINAL_PATH, LANE_HALF, RAIL_HALF, finalPoint, finalProject } from '../finalpath';
 import type { Game, Scene } from '../game';
+import { hint, rumble } from '../gamepad';
 import { drawTouchControls, input, isShotTap, readControls } from '../input';
 import { RIONI, type Rione } from '../rioni';
 import type { RioneId } from '../rules';
@@ -685,6 +686,7 @@ export class FinalScene implements Scene {
         const good = 0.7 - this.startBonus < 0.25;
         this.v = good ? 6 : 4.5;
         this.say(good ? 'Sgabbiata perfetta!' : 'Buona sgabbiata');
+        rumble(good ? 0.8 : 0.5, 0.4, 220);
         this.startBonus = 0;
       } else {
         this.startBonus = Math.max(0, this.startBonus - dt);
@@ -1279,6 +1281,10 @@ export class FinalScene implements Scene {
 
   up(): void {}
 
+  get aiming(): boolean {
+    return this.phase !== 'prestart' && !!this.aim && !this.aim.resolved;
+  }
+
   // ---------------------------------------------------------------- disegno
 
   draw(g: CanvasRenderingContext2D): void {
@@ -1396,7 +1402,7 @@ export class FinalScene implements Scene {
       g.fill();
       drawAimLens(g, { kind: 'disk', sizeCm: DISK_CM, tipX: a.tipX, tipY: a.tipY, calm }, W - 92, 262, 70);
       g.globalAlpha = 0.75 + 0.25 * Math.sin(a.t * 9);
-      text(g, input.touchUI ? 'Premi COLPISCI · ◀ ▶ spostano la lancia' : a.mouse ? 'CLIC SINISTRO per colpire!' : 'SPAZIO o clic per colpire · A/D o tasto destro per mirare', W / 2, H - 120, a.mouse ? 30 : 22, { color: '#fff', align: 'center', baseline: 'middle', weight: 'bold', shadow: true, font: SANS });
+      text(g, input.touchUI ? 'Premi COLPISCI · ◀ ▶ spostano la lancia' : hint(a.mouse ? 'CLIC SINISTRO per colpire!' : 'SPAZIO o clic per colpire · A/D o tasto destro per mirare', a.mouse ? '□ per colpire!' : '□ per colpire · tieni L2 e muovi la levetta per mirare'), W / 2, H - 120, a.mouse ? 30 : 22, { color: '#fff', align: 'center', baseline: 'middle', weight: 'bold', shadow: true, font: SANS });
       g.globalAlpha = 1;
       drawAimFeel(g, a.feel, W / 2, H - 154, input.touchUI, SANS);
     } else {
@@ -1490,7 +1496,7 @@ export class FinalScene implements Scene {
     if (!this.inCage && this.enterT < 0) {
       for (const b of this.cageButtons) drawButton(g, b);
       text(g, 'Entra all\'ultimo: il cavallo resta calmo · si parte quando siete dentro tutti e due', W / 2, 488, 14, { color: '#fff', align: 'center', font: SANS, shadow: true });
-      if (!input.touchUI) text(g, 'W/A/D per muoverti · SPAZIO per entrare', W / 2, 508, 13, { color: COL.dim, align: 'center', font: SANS, shadow: true });
+      if (!input.touchUI) text(g, hint('W/A/D per muoverti · SPAZIO per entrare', 'Levetta e R2 per muoverti · ✕ per entrare nella gabbia'), W / 2, 508, 13, { color: COL.dim, align: 'center', font: SANS, shadow: true });
     }
   }
 
@@ -1522,7 +1528,7 @@ export class FinalScene implements Scene {
     g.fillStyle = st < 0.35 ? '#e53935' : st < 0.6 ? '#f2c40c' : '#4caf50';
     g.fillRect(gx + 6, 481, 188 * st, 10);
     text(g, st < 0.35 ? 'Fiato · STANCO' : `Fiato · ${this.horse.name}`, gx + 100, 490, 10, { color: '#fff', align: 'center', weight: 'bold', font: SANS, shadow: true });
-    if (!input.touchUI) text(g, this.aim ? 'Tasto destro mira · sinistro o SPAZIO colpisce · E per allungarti' : 'W sprona · S frena · A/D sterza · al bersaglio: tasto destro mira, sinistro colpisce · E allunga', W / 2, 520, 15, { color: '#fff', align: 'center', weight: 'bold', shadow: true, font: SANS });
+    if (!input.touchUI) text(g, this.aim ? hint('Tasto destro mira · sinistro o SPAZIO colpisce · E per allungarti', 'L2 + levetta mira · □ colpisce · R1 per allungarti') : hint('W sprona · S frena · A/D sterza · al bersaglio: tasto destro mira, sinistro colpisce · E allunga', 'R2 sprona · ○ frena · levetta sterza · al bersaglio: L2 mira, □ colpisce · R1 allunga'), W / 2, 520, 15, { color: '#fff', align: 'center', weight: 'bold', shadow: true, font: SANS });
     if (this.dq && !this.outcome) text(g, this.dq + '!', W / 2, 230, 28, { color: '#ff6b6b', align: 'center', weight: 'bold', shadow: true, font: SANS });
     if (!this.aim && this.v > VTURN + 0.3 && finalPoint(this.d + 8, 0, false).turn) {
       g.globalAlpha = 0.65 + 0.35 * Math.sin(this.clock * 12);

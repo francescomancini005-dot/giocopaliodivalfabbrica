@@ -52,6 +52,23 @@ Gioco in 3D con la telecamera alle spalle del cavaliere. Tutto parte da un solo 
 - **Replay**: dopo il Saracino si rivede il colpo al rallentatore da tre angolazioni (di lato, dal bersaglio, dall'alto) e il disco con il punto colpito; in classifica ogni Saracino mostra dove è arrivata la lancia. Nello Scontro Diretto, se i colpi arrivano quasi insieme, parte il **fotofinish**.
 - I primi due rioni vanno allo **Scontro Diretto**: escono dalle gabbie in diagonale verso l'esterno, fanno ognuno il giro della propria metà del campo (in senso orario) e tornano al centro con il bersaglio sulla **destra**: si colpisce a destra, senza incrociare, e le traiettorie non si incrociano mai. Chi colpisce per primo vince la prova; colpo contemporaneo o bersaglio mancato da entrambi = 0 a 0 e si ripete. Vince chi arriva a 2.
 
+## Con il controller PlayStation (PC)
+Collega il controller (PS4 o PS5, con il cavo o in Bluetooth) e apri il gioco: in alto a sinistra nel menu compare "Controller collegato". Meglio con Chrome o Edge.
+
+| Tasto | Cosa fa |
+|---|---|
+| Levetta sinistra | gira il cavallo; con L2 premuto sposta la mira |
+| R2 | sprona |
+| L2 (tenuto) | prendi la mira con la levetta |
+| □ | colpisci il bersaglio |
+| ✕ | conferma, entra nella gabbia, salta il replay |
+| ○ | frena / indietro |
+| R1 | allungati sul bersaglio (Scontro Diretto) |
+| OPTIONS | pausa |
+| Croce direzionale | sceglie i pulsanti nei menu; ◀ ▶ su "Palio completo" cambiano il rione |
+
+Il controller vibra ai colpi, alle cadute e alla sgabbiata.
+
 ## Regole usate
 | Prova | Punti | Tempo |
 |---|---|---|

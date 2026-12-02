@@ -3,10 +3,11 @@ import { Sfx } from './audio';
 import { assets, loadHeavyAssets } from './assets';
 import { MOBILE, PostFX, applySky, loadQuality, loadTimeOfDay, markRisky, markSafe, saveQuality, saveTimeOfDay, setNotice, type Quality, type TimeOfDay } from './three/graphics';
 import { horseSettings } from './three/rider';
+import { pollPad, type PadButton } from './gamepad';
 import { input, joyEnd, joyMove, joyStart } from './input';
 import { World } from './three/world';
 import type { Tournament } from './tournament';
-import { COL, H, SANS, SERIF, W, drawButton, ornament, parchment, pressButtons, text, type Button } from './ui';
+import { COL, H, SANS, SERIF, W, drawButton, ornament, parchment, pressButtons, text, uiFocus, type Button } from './ui';
 
 export interface Scene {
   update(dt: number): void;
@@ -23,6 +24,10 @@ export interface Scene {
   restart?(): void;
   /** Toglie dalla scena 3D ciò che la corsa ha aggiunto (cavalli, cavalieri…). */
   dispose?(): void;
+  /** true mentre si sta mirando al bersaglio (□ colpisce, ✕ non fa niente). */
+  readonly aiming?: boolean;
+  /** Croce direzionale del controller: la scena può usarla (es. scegliere il rione); true = gestita. */
+  padNav?(dir: 'up' | 'down' | 'left' | 'right', focused: Button | null): boolean;
 }
 
 /** Tasti che fanno da "azione" (colpire, confermare). */
@@ -129,6 +134,7 @@ export class Game {
       // (altrimenti premerebbe il pulsante della schermata appena comparsa, es. "Palio completo")
       if (performance.now() - this.lastTouchT < 900) return;
       this.sfx.unlock();
+      input.padActive = false;
       input.mouse = mouseGame(e);
       if (e.button === 2) input.mouseAim = true;
       else if (e.button === 0) this.press(input.mouse.x, input.mouse.y);
@@ -147,6 +153,7 @@ export class Game {
       if (e.code.startsWith('Arrow') || ACTION_KEYS.has(e.code)) e.preventDefault();
       if (e.repeat) return;
       this.sfx.unlock();
+      input.padActive = false;
       input.keys.add(e.code);
       if (e.code === 'KeyF') this.perf.show = !this.perf.show; // contatore FPS
       if (e.code === 'Escape' || e.code === 'KeyP') {
@@ -401,6 +408,54 @@ export class Game {
   }
   private sceneT = 0;
   private lastTouchT = -1e9;
+  private padTargets: Button[] = [];
+
+  /** Tasti del controller appena premuti: pausa, menu (croce + ✕), colpo (□). */
+  private handlePad(pressed: PadButton[]): void {
+    for (const k of pressed) {
+      if (k === 'options') {
+        this.togglePause();
+      } else if (k === 'up' || k === 'down' || k === 'left' || k === 'right') {
+        if (!this.paused && this.scene.padNav?.(k, uiFocus.focused)) continue;
+        this.moveFocus(k);
+      } else if (k === 'cross') {
+        this.sfx.unlock();
+        const f = uiFocus.focused;
+        if (f && this.padTargets.includes(f)) this.press(f.x + f.w / 2, f.y + f.h / 2);
+        else if (!this.paused && !this.scene.aiming) this.press(-1, -1);
+      } else if (k === 'square') {
+        if (!this.paused && this.scene.aiming) this.press(-1, -1);
+      }
+    }
+  }
+
+  /** Sposta la scelta sul pulsante più vicino nella direzione indicata. */
+  private moveFocus(dir: 'up' | 'down' | 'left' | 'right'): void {
+    const cur = uiFocus.focused;
+    if (!cur) return;
+    const [dx, dy] = dir === 'up' ? [0, -1] : dir === 'down' ? [0, 1] : dir === 'left' ? [-1, 0] : [1, 0];
+    const cx = cur.x + cur.w / 2;
+    const cy = cur.y + cur.h / 2;
+    let best: Button | null = null;
+    let bestScore = Infinity;
+    for (const b of this.padTargets) {
+      if (b === cur) continue;
+      const ox = b.x + b.w / 2 - cx;
+      const oy = b.y + b.h / 2 - cy;
+      const along = ox * dx + oy * dy;
+      const side = Math.abs(ox * dy - oy * dx);
+      if (along <= 4 || side > along * 2.2) continue; // solo pulsanti davvero in quella direzione
+      const score = along + side * 2.5;
+      if (score < bestScore) {
+        bestScore = score;
+        best = b;
+      }
+    }
+    if (best) {
+      uiFocus.focused = best;
+      this.sfx.beep(false);
+    }
+  }
 
   go(scene: Scene): void {
     this.scene = scene;
@@ -451,6 +506,7 @@ export class Game {
     this.sceneT += dt;
     if (before < 8 && this.sceneT >= 8) markSafe();
     // in pausa il tempo di gioco si ferma (la scena resta disegnata sotto il menu)
+    this.handlePad(pollPad());
     if (!this.paused) this.scene.update(dt);
     // brusio del pubblico: più forte in gara e quando si esulta
     if (this.world) this.sfx.ambience(this.paused ? 0.1 : (this.scene.racing ? 0.45 : 0.2) + this.world.cheerLevel * 0.7);
@@ -471,10 +527,17 @@ export class Game {
     g.clearRect(0, 0, W, H);
     // vignettatura leggera disegnata sul livello dell'interfaccia (quasi gratis) quando non ci sono gli effetti Ultra
     if (this.world && !this.postfx && this.quality === 'alta') g.drawImage(this.vignette(), 0, 0, W, H);
+    uiFocus.drawn = [];
     this.scene.draw(g);
+    const nScene = uiFocus.drawn.length;
     if (this.scene.racing) {
       if (this.paused) this.drawPause(g);
       else this.drawPauseButton(g);
+    }
+    // pulsanti che si possono scegliere con il controller: quelli del menu di pausa, se aperto
+    this.padTargets = this.paused ? uiFocus.drawn.slice(nScene) : uiFocus.drawn.slice(0, nScene);
+    if (!this.padTargets.includes(uiFocus.focused as Button)) {
+      uiFocus.focused = this.padTargets.find((b) => b.primary) ?? this.padTargets[0] ?? null;
     }
     if (this.fade > 0) {
       g.fillStyle = `rgba(8,5,3,${Math.min(1, this.fade / 0.35)})`;
