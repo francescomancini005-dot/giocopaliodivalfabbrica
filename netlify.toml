@@ -1,0 +1,16 @@
+# Pubblicazione su Netlify: la cartella dist è il gioco completo.
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+# il service worker va sempre controllato (porta gli aggiornamenti)
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+# i file del codice cambiano nome a ogni versione: si possono tenere a lungo
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

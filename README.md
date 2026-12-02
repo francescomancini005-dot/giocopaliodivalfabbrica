@@ -1,0 +1,106 @@
+# Palio di Valfabbrica – il gioco
+
+Gioco amatoriale (non ufficiale) del Palio di Valfabbrica fatto dagli amici del Rione Pedicino.
+Si gioca dal browser, su telefono (in orizzontale) o computer.
+
+## Come si gioca
+Gioco in 3D con la telecamera alle spalle del cavaliere. Tutto parte da un solo link: nel menu scegli il rione e poi
+- **Palio completo**: le quattro prove di qualificazione e lo Scontro Diretto, una dopo l'altra;
+- **Allenamento** su una sola prova: Anelli, Saracino o Scontro Diretto (non conta per l'albo d'oro).
+
+| Tastiera | Telefono | Azione |
+|---|---|---|
+| W / ↑ | joystick in avanti | accelera (consuma il fiato del cavallo) |
+| S / ↓ | joystick indietro | frena; da fermo il cavallo indietreggia |
+| A D / ← → | joystick (a sinistra, dove appoggi il pollice) | gira il cavallo: ci si muove liberamente in tutto il campo, in ogni direzione |
+| Tasto destro del mouse (tenuto) | – | mira: la lancia segue il mouse (con il tremolio del galoppo) |
+| A D / ← → (mentre miri) | ◀ ▶ | sposta la lancia di lato |
+| W / ↑ tenuto (mentre miri) | RESPIRA tenuto | trattieni il respiro: il mirino trema meno, ma il respiro dura poco |
+| Spazio o tasto sinistro del mouse | pulsante COLPISCI (compare mentre miri, diventa verde nel momento giusto) | colpisci il bersaglio |
+| E / Shift | ALLUNGA | (Scontro Diretto) ti sporgi a destra col braccio teso: colpisci da più lontano senza rallentare, ma il mirino trema un po' di più |
+| Esc o P | pulsante ❚❚ (in alto a sinistra) | pausa: riprendi, ricomincia la prova, menu principale |
+
+- **Prove di qualificazione** (Pedicino, Badia, Osteria):
+  1° giro Anelli → 1° giro Saracino → 2° giro Anelli → 2° giro Saracino.
+- **Movimento libero**: il cavallo va dove lo porti, in tutto il campo e in ogni direzione. Prima del via sei libero ovunque; in gara, se non sterzi, il cavallo segue da solo la pista. Tempo e giri contano solo seguendo il percorso (niente scorciatoie); oltre la corda interna è squalifica, la staccionata esterna non si attraversa.
+- Segui le **frecce dorate** a terra: portano la lancia all'altezza giusta del bersaglio.
+- Troppo veloce in curva il cavallo si allarga verso la staccionata; se tagli la curva abbatti le bandierine (−10). Uscire di pista = squalifica.
+- Vicino al bersaglio il gioco va al rallentatore. Il mirino segue il **ritmo del galoppo**: quando diventa **verde** il cavallo è "in volo" e il braccio è fermo, è il momento giusto. La **barra della distanza** mostra quando la lancia arriva al bersaglio (zona verde, "ORA!").
+- **Cavalli dei rioni**: Saetta (Pedicino) velocissimo ma nervoso in mira, Quercia (Badia) calmo e resistente, Tramontana (Osteria) scattante e agile in curva. Sono equilibrati: nessuno è il più forte. Spronare sempre consuma il **fiato**: da stanco il cavallo perde velocità e il mirino trema di più. Caratteristiche in `src/horses.ts`.
+- **Palio di giorno o di sera** (pulsante nel menu): di sera il campo è illuminato dai fari.
+- **Partenza libera (Anelli e Saracino)**: il cavallo è fermo dietro la linea e lo muovi come vuoi (S per indietreggiare e prendere la rincorsa). Il tempo parte quando superi la linea del Saracino; hai 30 secondi, poi il tempo parte comunque.
+- **Persone in campo**: il giudice di gara vestito di nero (alza la bandiera quando si è pronti, la abbassa al via), il maestro d'armi e un collaboratore del rione in gara; nello Scontro Diretto ci sono quelli di entrambi i rioni, vicino alle gabbie.
+- **Gabbie** come quelle vere: telaio in tubolare, pannelli neri imbottiti, ante davanti che si spalancano al via e sbarra dietro che il collaboratore chiude appena il cavallo è entrato (da lì non si esce più). Il cavallo nervoso scalpita e fa tremare la gabbia.
+- **Fluidità**: cavalieri e persone vengono preparati nel menu, le corse dei rioni del computer partono da sole, i risultati vanno avanti da soli dopo qualche secondo, il colpo dato un attimo prima della zona verde parte appena ci si entra; zoccoli a tempo e brusio del pubblico.
+- **Gabbie (Scontro Diretto)**: si aspetta fuori dalla gabbia con un conto alla rovescia di 60 secondi; si entra con "Entra nella gabbia" (o SPAZIO). I cancelli si aprono quando siete dentro tutti e due, o allo scadere. In gabbia il cavallo si innervosisce: chi entra presto rischia l'impennata (partenza in ritardo) e una mira più tremolante; chi è ancora fuori allo scadere parte in ritardo.
+- **Curve**: tenere la corda a tutta velocità fa perdere l'appoggio al cavallo (rallenta e barcolla); se insisti, il cavallo scivola sul fianco verso l'interno della curva (poi si rialza), il cavaliere finisce a terra seduto e disperato ed è squalificato.
+- **Volata**: nell'ultimo rettilineo puoi spingere oltre la velocità massima, ma il fiato finisce il doppio più in fretta. Da stanco il cavallo sbuffa.
+- **Condizioni della giornata** (a sorte): vento che sposta la lancia (va compensato) e sabbia pesante (meno tenuta in curva).
+- **Scontro Diretto**: il rivale corre davvero (frena in curva, a volte sbanda o cade) e una barra mostra chi è avanti.
+- **Campo vero**: 100 × 55 m; i due giri degli Anelli si chiudono in circa 35–36 s (al Palio di solito 37). Il cavallo tiene bene la curva: perde l'appoggio solo se lo si forza davvero a lungo, e nello Scontro rallenta da solo prima delle curve strette.
+- **Cadute nello Scontro Diretto**: se un cavaliere cade, l'altro prende il punto **solo se centra il bersaglio**; se sbaglia è 0 a 0 e la prova si ripete.
+- **Cavaliere realistico** (grafica Alta e Ultra) creato con MakeHuman: casacca e pantaloni nei colori del rione, casco e stivali.
+- In giro il cavaliere tiene la lancia **alta in diagonale** (punta in alto a sinistra) e la **abbassa** negli ultimi metri prima del bersaglio.
+- Sella in cuoio e **gualdrappa** con lo stemma, legate allo scheletro del cavallo: si piegano con la schiena e ondeggiano al galoppo.
+- **Difficoltà** (in alto a sinistra nel menu): Facile, Normale o Esperto. Cambia tremolio, tolleranza, zona di colpo e bravura degli altri rioni.
+- **Replay**: dopo il Saracino si rivede il colpo al rallentatore e il disco con il punto colpito; in classifica ogni Saracino mostra dove è arrivata la lancia. Nello Scontro Diretto, se i colpi arrivano quasi insieme, parte il **fotofinish**.
+- I primi due rioni vanno allo **Scontro Diretto**: escono dalle gabbie in diagonale verso l'esterno, fanno ognuno il giro della propria metà del campo (in senso orario) e tornano al centro con il bersaglio sulla **destra**: si colpisce a destra, senza incrociare, e le traiettorie non si incrociano mai. Chi colpisce per primo vince la prova; colpo contemporaneo o bersaglio mancato da entrambi = 0 a 0 e si ripete. Vince chi arriva a 2.
+
+## Regole usate
+| Prova | Punti | Tempo |
+|---|---|---|
+| Anelli (2 giri: i tre anelli al 1° giro, il 2° solo velocità) | 7 cm = 15 · 6 cm = 25 · 5 cm = 35 | standard 40 s, ±1 punto per decimo (abbuono solo con almeno un anello) |
+| Saracino (1 giro) | bordo esterno 60 · linea 20/60 = 40 · 20 · 10 · resto del disco 2 · fuori 0 | standard 22 s, ±1 punto per decimo (abbuono solo con almeno 2 punti) |
+
+Bandierina abbattuta −10 (conta solo se cade: sfiorata oscilla e resta in piedi, senza penalità). Nello Scontro Diretto la seconda bandierina è squalifica. Le regole sono in `src/rules.ts`, i test in `src/rules.test.ts`.
+
+## Per chi sviluppa
+Serve [Node.js](https://nodejs.org) (versione LTS).
+
+```powershell
+npm install
+npm run dev
+```
+
+Poi apri http://localhost:5173. Per provarlo dal telefono, sulla stessa rete Wi‑Fi, apri l'indirizzo "Network" che compare nel terminale.
+
+Scorciatoie per provare una parte sola: `?prova=anelli`, `?prova=saracino`, `?prova=finale` (con `&da=200` si parte già avanti nella tornata).
+
+- `npm test` – controlla i calcoli dei punteggi
+- `npm run build` – crea la cartella `dist/` da mettere online (es. Netlify, GitHub Pages)
+
+## Grafica
+Nel menu, in alto a destra, si sceglie la grafica (la scelta viene ricordata):
+- **Leggera** – telefoni e computer poco potenti: cavallo semplice, niente effetti;
+- **Alta** – portatili: cavallo realistico, cielo e materiali realistici, ombre che seguono il cavallo, niente effetti a schermo intero;
+- **Ultra** – computer con scheda video dedicata: in più ombre morbide, bagliori, correzione colore, ombre di contatto (SSAO) e sfocatura al rallentatore.
+
+Durante il gioco il tasto **F** mostra il contatore FPS. Se il computer arranca, nei menu la risoluzione si abbassa da sola.
+
+## Sul telefono
+- Al primo tocco il gioco va a schermo intero e si blocca in orizzontale (dove il browser lo permette).
+- Si può installare come app: menu del browser → **Aggiungi a schermata Home**. Dopo la prima apertura funziona anche senza rete.
+- Con grafica Leggera si scaricano circa 7 MB; con Alta/Ultra circa 15 MB.
+
+## Pubblicare online
+Il gioco è online su **https://palio-valfabbrica.netlify.app** (Netlify, piano gratuito, accesso libero).
+
+Per pubblicare un aggiornamento (dopo `netlify login` fatto una volta su questo PC):
+
+```
+npm run build
+npx netlify-cli deploy --prod --dir dist --no-build
+```
+
+`npm run build` crea la cartella `dist/` (il gioco completo, va bene su qualsiasi hosting statico). A ogni build il service worker
+(`sw.template.js`) riceve un nuovo numero di versione: i telefoni che hanno già il gioco scaricano da soli i file aggiornati.
+
+## Crediti
+- Cavallo realistico (grafica Alta): "Horse Rigged All Gaits" di fdoss001 (mesh di Tarnyloo), [BlendSwap](https://blendswap.com/blend/28627), licenza CC0 – convertito con `tools/blender_convert_horse.py`
+- Cavallo low-poly (grafica Leggera): "Horse" di Quaternius, licenza CC0
+- Cavaliere 3D (grafica Leggera): "Man" di Quaternius, licenza CC0 (crediti in `public/models/CREDITS.txt`)
+- Cavaliere realistico (grafica Alta e Ultra): creato con [MPFB / MakeHuman](https://static.makehumancommunity.org), risorse CC0 – generato con `tools/blender_make_rider.py`
+- Caratteri: [Cinzel](https://github.com/google/fonts/tree/main/ofl/cinzel) e [Barlow Condensed](https://github.com/google/fonts/tree/main/ofl/barlowcondensed), licenza SIL Open Font License (testi in `public/fonts`)
+- Cielo HDRI e texture PBR (sabbia, prato, cemento, cuoio, legno): [Poly Haven](https://polyhaven.com), licenza CC0
+- Motore 3D: [Three.js](https://threejs.org) (licenza MIT)
+- Stemmi dei rioni: forniti dal Rione Pedicino

@@ -1,0 +1,10 @@
+horse.glb – "Horse" di Quaternius (Ultimate Animated Animal Pack)
+https://poly.pizza/m/qvTrSG9pZF – licenza CC0 (pubblico dominio)
+rider.glb – "Man" di Quaternius
+https://poly.pizza/m/HMnuH5geEG – licenza CC0 (pubblico dominio)
+hdri/sky_2k.hdr – "Kloofendal 48d Partly Cloudy (Pure Sky)" – Poly Haven, licenza CC0
+textures/* – coast_sand_01, leafy_grass, brushed_concrete, brown_leather, brown_planks_05 – Poly Haven, licenza CC0
+horse_real.glb – "Horse Rigged All Gaits" di fdoss001 (mesh originale di Tarnyloo), BlendSwap – licenza CC0
+https://blendswap.com/blend/28627 – convertito con tools/blender_convert_horse.py
+rider_real.glb – cavaliere creato con MPFB 2 (MakeHuman per Blender) e le "MakeHuman system assets" – licenza CC0
+https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html – generato con tools/blender_make_rider.py

@@ -1,0 +1,11 @@
+node_modules
+dist
+
+# Local Netlify folder
+.netlify
+
+# Foto di riferimento personali e file di sistema / editor
+_foto/
+desktop.ini
+.claude/
+*.log

@@ -1,0 +1,475 @@
+import * as THREE from 'three';
+import { Sfx } from './audio';
+import { assets, loadHeavyAssets } from './assets';
+import { MOBILE, PostFX, applySky, loadQuality, loadTimeOfDay, markRisky, markSafe, saveQuality, saveTimeOfDay, setNotice, type Quality, type TimeOfDay } from './three/graphics';
+import { horseSettings } from './three/rider';
+import { input, joyEnd, joyMove, joyStart } from './input';
+import { World } from './three/world';
+import type { Tournament } from './tournament';
+import { COL, H, SANS, SERIF, W, drawButton, ornament, parchment, pressButtons, text, type Button } from './ui';
+
+export interface Scene {
+  update(dt: number): void;
+  /** Disegno 2D sopra la scena 3D (menu, HUD). */
+  draw(g: CanvasRenderingContext2D): void;
+  /** Tocco/clic in coordinate di gioco; (-1, -1) = tasto Spazio/Invio. */
+  down(x: number, y: number): void;
+  up(): void;
+  /** true durante corse e sfide: lì la risoluzione si cambia solo se la fluidità crolla. */
+  racing?: boolean;
+  /** Si può ancora ricominciare la prova (nessun risultato già deciso)? */
+  canRestart?(): boolean;
+  /** Ricomincia la prova da capo. */
+  restart?(): void;
+  /** Toglie dalla scena 3D ciò che la corsa ha aggiunto (cavalli, cavalieri…). */
+  dispose?(): void;
+}
+
+/** Tasti che fanno da "azione" (colpire, confermare). */
+const ACTION_KEYS = new Set(['Space', 'Enter']);
+
+export class Game {
+  scene!: Scene;
+  tournament: Tournament | null = null;
+  readonly sfx = new Sfx();
+  readonly renderer: THREE.WebGLRenderer;
+  world!: World;
+  quality: Quality = loadQuality();
+  private postfx: PostFX | null = null;
+  private cssSize = { w: W, h: H };
+  /** Risoluzione massima per la qualità scelta e quella attuale (si abbassa da sola se il computer arranca). */
+  private maxPR = 1;
+  private pr = 1;
+  private perf = { acc: 0, frames: 0, worst: 0, fps: 60, ms: 16, show: false, timer: 0 };
+  /** Pixel reali per unità di gioco (per i disegni 2D in cache). */
+  rs = 1;
+  private readonly g: CanvasRenderingContext2D;
+  private last = 0;
+  private readonly wrap: HTMLElement;
+
+  constructor(gl: HTMLCanvasElement, private readonly ui: HTMLCanvasElement) {
+    this.wrap = gl.parentElement!;
+    this.g = ui.getContext('2d')!;
+    this.renderer = new THREE.WebGLRenderer({ canvas: gl, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    window.addEventListener('resize', () => this.resize());
+    this.resize();
+
+    const toGame = (e: PointerEvent) => {
+      const r = ui.getBoundingClientRect();
+      return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
+    };
+    // se la scheda video "si arrende" (memoria finita), si torna a Leggera invece di restare bloccati
+    gl.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      if (this.quality !== 'leggera') {
+        saveQuality('leggera');
+        setNotice('La grafica Alta era troppo pesante per questo dispositivo: torno a Leggera.');
+      }
+      markSafe();
+      location.reload();
+    });
+    ui.addEventListener('pointerdown', (e) => {
+      // per il mouse NON blocchiamo l'evento: altrimenti il browser non genera più i "mousedown" (clic e tasto destro)
+      if (e.pointerType !== 'mouse') e.preventDefault();
+      // tre tocchi veloci nell'angolo in alto a sinistra: contatore FPS (come il tasto F sul computer)
+      {
+        const q = toGame(e);
+        if (q.x < 90 && q.y < 60) {
+          const now = performance.now();
+          this.cornerTaps = this.cornerTaps.filter((t) => now - t < 900);
+          this.cornerTaps.push(now);
+          if (this.cornerTaps.length >= 3) {
+            this.cornerTaps = [];
+            this.perf.show = !this.perf.show;
+          }
+        }
+      }
+      if (e.pointerType === 'touch') {
+        input.touchUI = true;
+        this.goFullscreen();
+      }
+      this.sfx.unlock();
+      const p = toGame(e);
+      // joystick: il dito appoggiato nella metà sinistra durante una corsa (non su ❚❚)
+      input.joyEnabled = !!this.scene.racing && !this.paused;
+      if (e.pointerType !== 'mouse' && !this.onPauseButton(p.x, p.y) && joyStart(e.pointerId, p.x, p.y)) {
+        input.pointers.set(e.pointerId, p);
+        return;
+      }
+      input.pointers.set(e.pointerId, p);
+      // il mouse è gestito a parte (sinistro = colpo, destro = mira), anche con più tasti premuti insieme
+      if (e.pointerType !== 'mouse') this.press(p.x, p.y);
+    });
+    ui.addEventListener('pointermove', (e) => {
+      if (input.pointers.has(e.pointerId)) {
+        const p = toGame(e);
+        input.pointers.set(e.pointerId, p);
+        joyMove(e.pointerId, p.x, p.y);
+      }
+    });
+    const mouseGame = (e: MouseEvent) => {
+      const r = ui.getBoundingClientRect();
+      return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
+    };
+    window.addEventListener('mousemove', (e) => {
+      input.mouse = mouseGame(e);
+    });
+    ui.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      this.sfx.unlock();
+      input.mouse = mouseGame(e);
+      if (e.button === 2) input.mouseAim = true;
+      else if (e.button === 0) this.press(input.mouse.x, input.mouse.y);
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 2) input.mouseAim = false;
+    });
+    const release = (e: PointerEvent) => {
+      input.pointers.delete(e.pointerId);
+      joyEnd(e.pointerId);
+      if (input.pointers.size === 0) this.scene.up();
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    window.addEventListener('keydown', (e) => {
+      if (e.code.startsWith('Arrow') || ACTION_KEYS.has(e.code)) e.preventDefault();
+      if (e.repeat) return;
+      this.sfx.unlock();
+      input.keys.add(e.code);
+      if (e.code === 'KeyF') this.perf.show = !this.perf.show; // contatore FPS
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        this.togglePause();
+        return;
+      }
+      if (ACTION_KEYS.has(e.code)) this.press(-1, -1);
+    });
+    window.addEventListener('keyup', (e) => {
+      input.keys.delete(e.code);
+      if (ACTION_KEYS.has(e.code)) this.scene.up();
+    });
+    window.addEventListener('blur', () => {
+      input.keys.clear();
+      input.mouseAim = false;
+    });
+    ui.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  private triedFullscreen = false;
+  /** Sul telefono: al primo tocco schermo intero e blocco in orizzontale (dove il browser lo permette). */
+  private goFullscreen(): void {
+    if (this.triedFullscreen || document.fullscreenElement) return;
+    this.triedFullscreen = true;
+    const el = document.documentElement;
+    if (!el.requestFullscreen) return;
+    el.requestFullscreen({ navigationUI: 'hide' })
+      .then(() => (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape'))
+      .catch(() => undefined);
+  }
+
+  createWorld(): void {
+    this.world = new World();
+    applySky(this.renderer, this.world.scene, assets.sky);
+    this.world.setTimeOfDay(this.timeOfDay, this.renderer);
+    this.setQuality(this.quality);
+  }
+
+  /**
+   * Prepara la scheda video per tutto ciò che c'è in scena (materiali, ombre, effetti).
+   * Va chiamato quando la scena cambia (inizio corsa): così gli scatti non arrivano a metà gara.
+   */
+  warmUp(): void {
+    if (!this.world) return;
+    this.world.showForWarmUp(true);
+    this.renderer.compile(this.world.scene, this.world.camera);
+    if (this.postfx) this.postfx.warmUp();
+    else this.renderer.render(this.world.scene, this.world.camera);
+    this.world.showForWarmUp(false);
+  }
+
+  /** Alta: effetti completi e ombre definite. Leggera: per telefoni e computer meno potenti. */
+  timeOfDay: TimeOfDay = loadTimeOfDay();
+
+  /** Palio di giorno o di sera (con i fari accesi). */
+  setTimeOfDay(t: TimeOfDay): void {
+    this.timeOfDay = t;
+    saveTimeOfDay(t);
+    this.world.setTimeOfDay(t, this.renderer);
+  }
+
+  setQuality(q: Quality): void {
+    this.quality = q;
+    saveQuality(q);
+    const ultra = q === 'ultra';
+    horseSettings.realistic = q !== 'leggera'; // cavallo realistico con grafica Alta e Ultra (vale dalla prossima corsa)
+    this.world.setShadowQuality(ultra ? 4096 : q === 'alta' && !MOBILE ? 2048 : 1024);
+    // ombre morbide (più costose) solo in Ultra
+    const shadowType = ultra ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    if (this.renderer.shadowMap.type !== shadowType) {
+      this.renderer.shadowMap.type = shadowType;
+      this.renderer.shadowMap.needsUpdate = true;
+      this.world.scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (m) (Array.isArray(m) ? m : [m]).forEach((x) => (x.needsUpdate = true));
+      });
+    }
+    this.maxPR = Math.min(window.devicePixelRatio || 1, ultra ? 1.5 : 1);
+    // passando ad Alta/Ultra dopo aver iniziato in Leggera, i file pesanti si scaricano in sottofondo
+    if (q !== 'leggera' && (!assets.horseReal || !assets.riderReal || (!assets.skyHigh && !MOBILE))) {
+      void loadHeavyAssets().then(({ skyChanged }) => {
+        if (skyChanged) {
+          applySky(this.renderer, this.world.scene, assets.sky);
+          this.world.setTimeOfDay(this.timeOfDay, this.renderer);
+        }
+      });
+    }
+    this.pr = this.maxPR;
+    this.applyPixelRatio();
+    this.postfx?.dispose();
+    // effetti a schermo intero (bagliore, ombre di contatto, sfocatura) solo in Ultra: ognuno ridisegna tutto lo schermo
+    this.postfx = ultra ? new PostFX(this.renderer, this.world.scene, this.world.camera, this.cssSize.w, this.cssSize.h, true) : null;
+    this.warmUp();
+  }
+
+  private applyPixelRatio(): void {
+    this.renderer.setPixelRatio(this.pr);
+    this.renderer.setSize(this.cssSize.w, this.cssSize.h);
+    this.postfx?.setSize(this.cssSize.w, this.cssSize.h, this.pr);
+  }
+
+  /** Misura la fluidità e, se serve, abbassa (o rialza) da sola la risoluzione. */
+  private trackPerformance(dt: number): void {
+    const p = this.perf;
+    p.acc += dt;
+    p.frames++;
+    p.worst = Math.max(p.worst, dt);
+    if (p.acc < 3) return;
+    const avg = p.acc / p.frames;
+    p.fps = Math.round(1 / avg);
+    p.ms = Math.round(avg * 1000);
+    p.timer = p.worst * 1000;
+    p.acc = 0;
+    p.frames = 0;
+    p.worst = 0;
+    // mai durante il rallentatore: cambiare risoluzione costa un attimo e si sentirebbe proprio al bersaglio
+    if (document.visibilityState !== 'visible' || !this.world || this.world.focus !== null) return;
+    const tooSlow = this.scene.racing ? avg > 1 / 30 : avg > 1 / 45;
+    if (tooSlow && this.pr > 0.7) {
+      this.pr = Math.max(0.7, Math.round((this.pr - 0.1) * 100) / 100);
+      this.applyPixelRatio();
+    } else if (!this.scene.racing && avg < 1 / 57 && this.pr < this.maxPR) {
+      this.pr = Math.min(this.maxPR, Math.round((this.pr + 0.05) * 100) / 100);
+      this.applyPixelRatio();
+    }
+  }
+
+  private vignetteCanvas: HTMLCanvasElement | null = null;
+  private vignette(): HTMLCanvasElement {
+    if (this.vignetteCanvas) return this.vignetteCanvas;
+    const c = document.createElement('canvas');
+    c.width = 480;
+    c.height = 270;
+    const v = c.getContext('2d')!;
+    const gr = v.createRadialGradient(240, 135, 90, 240, 135, 290);
+    gr.addColorStop(0, 'rgba(0,0,0,0)');
+    gr.addColorStop(1, 'rgba(20,10,0,0.35)');
+    v.fillStyle = gr;
+    v.fillRect(0, 0, 480, 270);
+    this.vignetteCanvas = c;
+    return c;
+  }
+
+  private drawPerf(g: CanvasRenderingContext2D): void {
+    const p = this.perf;
+    g.fillStyle = 'rgba(0,0,0,0.6)';
+    g.fillRect(W / 2 - 150, 92, 300, 24);
+    const col = p.fps >= 55 ? '#7dff8a' : p.fps >= 40 ? '#ffd27a' : '#ff6b6b';
+    text(g, `${p.fps} FPS · ${p.ms} ms · picco ${Math.round(p.timer)} ms · ris. ${this.pr.toFixed(2)} · ${this.quality.toUpperCase()}${MOBILE ? ' TEL' : ''}`, W / 2, 104, 13, {
+      color: col, align: 'center', baseline: 'middle', font: SANS, weight: 'bold',
+    });
+  }
+
+  private cornerTaps: number[] = [];
+  /** Gioco in pausa (solo durante corse e sfide). */
+  paused = false;
+  private pauseButtons: Button[] = [];
+  /** true durante un Palio completo (non in allenamento): uscendo si perde. */
+  inPalio = false;
+  /** Come tornare al menu principale (lo imposta main.ts). */
+  menuFactory: (() => Scene) | null = null;
+  private static readonly PAUSE_BTN = { x: 12, y: 58, w: 44, h: 36 };
+
+  /** Mette in pausa o riprende. */
+  togglePause(): void {
+    if (!this.scene.racing) return;
+    this.paused = !this.paused;
+    input.keys.clear();
+    input.mouseAim = false;
+    if (this.paused) this.buildPauseMenu();
+  }
+
+  private buildPauseMenu(): void {
+    const x = W / 2 - 150;
+    const can = this.scene.canRestart?.() ?? false;
+    const list: Button[] = [{ x, y: 196, w: 300, h: 50, label: 'Riprendi', primary: true, onClick: () => this.togglePause() }];
+    if (can && this.scene.restart) {
+      list.push({
+        x, y: 260, w: 300, h: 44, label: 'Ricomincia la prova',
+        onClick: () => {
+          this.paused = false;
+          this.scene.restart!();
+        },
+      });
+    }
+    list.push({
+      x, y: can ? 318 : 260, w: 300, h: 44, label: 'Menu principale',
+      onClick: () => {
+        this.paused = false;
+        this.scene.dispose?.();
+        this.tournament = null;
+        if (this.menuFactory) this.go(this.menuFactory());
+      },
+    });
+    this.pauseButtons = list;
+  }
+
+  private drawPause(g: CanvasRenderingContext2D): void {
+    g.fillStyle = 'rgba(8,5,3,0.62)';
+    g.fillRect(0, 0, W, H);
+    const h = this.pauseButtons.length * 60 + 130;
+    parchment(g, W / 2 - 200, 100, 400, h);
+    text(g, 'PAUSA', W / 2, 152, 34, { color: COL.gold, align: 'center', weight: '700', spacing: 3 });
+    ornament(g, W / 2, 168, 260);
+    for (const b of this.pauseButtons) drawButton(g, b);
+    if (this.inPalio) text(g, 'Uscendo, il Palio in corso andrà perso', W / 2, 100 + h - 18, 12, { color: COL.dim, align: 'center', font: SANS });
+  }
+
+  /** Pulsante ❚❚ in alto a sinistra durante la corsa. */
+  private drawPauseButton(g: CanvasRenderingContext2D): void {
+    const b = Game.PAUSE_BTN;
+    g.save();
+    g.fillStyle = 'rgba(12,8,5,0.7)';
+    g.beginPath();
+    g.roundRect(b.x, b.y, b.w, b.h, 8);
+    g.fill();
+    g.strokeStyle = 'rgba(226,184,74,0.8)';
+    g.lineWidth = 1.25;
+    g.stroke();
+    g.fillStyle = COL.gold;
+    g.fillRect(b.x + 15, b.y + 10, 5, 16);
+    g.fillRect(b.x + 25, b.y + 10, 5, 16);
+    g.restore();
+  }
+
+  private onPauseButton(x: number, y: number): boolean {
+    const b = Game.PAUSE_BTN;
+    return x >= b.x - 6 && x <= b.x + b.w + 6 && y >= b.y - 6 && y <= b.y + b.h + 6;
+  }
+
+  /** Smista un tocco/clic: menu di pausa, pulsante ❚❚ o la scena. */
+  private press(x: number, y: number): void {
+    if (this.paused) {
+      pressButtons(this.pauseButtons, x, y);
+      return;
+    }
+    if (this.scene.racing && x >= 0 && this.onPauseButton(x, y)) {
+      this.togglePause();
+      return;
+    }
+    this.scene.down(x, y);
+  }
+  private sceneT = 0;
+
+  go(scene: Scene): void {
+    this.scene = scene;
+    this.paused = false;
+    this.fade = 0.35;
+    this.sceneT = 0;
+    // una corsa è il momento più pesante: se il gioco si chiude adesso, al prossimo avvio si torna a Leggera
+    if ((scene as Scene & { racing?: boolean }).racing && this.quality !== 'leggera') markRisky();
+  }
+
+  start(scene: Scene): void {
+    this.scene = scene;
+    requestAnimationFrame((t) => {
+      this.last = t;
+      this.frame(t);
+    });
+  }
+
+  private resize(): void {
+    const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+    const cssW = Math.floor(W * scale);
+    const cssH = Math.floor(H * scale);
+    this.wrap.style.width = `${cssW}px`;
+    this.wrap.style.height = `${cssH}px`;
+    const uiDpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.ui.style.width = `${cssW}px`;
+    this.ui.style.height = `${cssH}px`;
+    this.ui.width = Math.round(cssW * uiDpr);
+    this.ui.height = Math.round(cssH * uiDpr);
+    this.rs = Math.round(scale * uiDpr * 100) / 100;
+    this.cssSize = { w: cssW, h: cssH };
+    this.applyPixelRatio();
+  }
+
+  private sdt = 1 / 60;
+  private fade = 0; // dissolvenza dal nero dopo un cambio di schermata
+
+  private frame(t: number): void {
+    // il tempo tra due fotogrammi oscilla (soprattutto sul telefono): lo si ammorbidisce, così cavallo e telecamera
+    // scorrono senza piccoli scatti; i salti grossi (un attimo di blocco) vengono spalmati su pochi fotogrammi
+    const raw = Math.min(0.05, Math.max(0.001, (t - this.last) / 1000));
+    this.last = t;
+    this.sdt += (raw - this.sdt) * 0.3;
+    const dt = this.sdt;
+    this.trackPerformance(dt);
+    // dopo 8 secondi senza problemi la grafica scelta è considerata "sicura"
+    const before = this.sceneT;
+    this.sceneT += dt;
+    if (before < 8 && this.sceneT >= 8) markSafe();
+    // in pausa il tempo di gioco si ferma (la scena resta disegnata sotto il menu)
+    if (!this.paused) this.scene.update(dt);
+    // brusio del pubblico: più forte in gara e quando si esulta
+    if (this.world) this.sfx.ambience(this.paused ? 0.1 : (this.scene.racing ? 0.45 : 0.2) + this.world.cheerLevel * 0.7);
+    if (this.world) {
+      this.world.update(this.paused ? 0 : dt);
+      if (this.postfx) {
+        // la sfocatura al rallentatore costa un secondo disegno della scena: solo con grafica Ultra
+        this.postfx.setFocus(this.quality === 'ultra' ? this.world.focus : null);
+        this.postfx.render();
+      } else {
+        this.renderer.render(this.world.scene, this.world.camera);
+      }
+    }
+    const g = this.g;
+    g.setTransform(this.ui.width / W, 0, 0, this.ui.height / H, 0, 0);
+    g.clearRect(0, 0, W, H);
+    // vignettatura leggera disegnata sul livello dell'interfaccia (quasi gratis) quando non ci sono gli effetti Ultra
+    if (this.world && !this.postfx && this.quality === 'alta') g.drawImage(this.vignette(), 0, 0, W, H);
+    this.scene.draw(g);
+    if (this.scene.racing) {
+      if (this.paused) this.drawPause(g);
+      else this.drawPauseButton(g);
+    }
+    if (this.fade > 0) {
+      g.fillStyle = `rgba(8,5,3,${Math.min(1, this.fade / 0.35)})`;
+      g.fillRect(0, 0, W, H);
+      this.fade = Math.max(0, this.fade - dt);
+    }
+    if (this.perf.show) this.drawPerf(g);
+    if (window.innerHeight > window.innerWidth * 1.05) this.drawRotateHint(g);
+    requestAnimationFrame((n) => this.frame(n));
+  }
+
+  private drawRotateHint(g: CanvasRenderingContext2D): void {
+    g.fillStyle = 'rgba(20,12,6,0.94)';
+    g.fillRect(0, 0, W, H);
+    text(g, '↻', W / 2, H / 2 - 40, 120, { color: COL.gold, align: 'center', baseline: 'middle', font: SERIF });
+    text(g, 'Gira il telefono in orizzontale', W / 2, H / 2 + 70, 44, { color: COL.parchment, align: 'center', weight: 'bold' });
+  }
+}

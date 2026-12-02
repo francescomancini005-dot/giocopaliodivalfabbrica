@@ -1,0 +1,1341 @@
+// Una tornata in 3D con la telecamera alle spalle del cavaliere:
+// Corsa degli Anelli (2 giri) o Corsa del Saracino (1 giro).
+import * as THREE from 'three';
+import { AimFeel, drawAimFeel } from '../aimfeel';
+import { CALM, drawWind, groundFactor, windDrift, type Conditions } from '../conditions';
+import { diff } from '../difficulty';
+import { drawSaracinoDisk } from '../diskdraw';
+import type { Game, Scene } from '../game';
+import { HORSES, Stamina, horseBars, type HorseStats } from '../horses';
+import { EV_CHEER, EV_HIT, EV_THRUST, Playback, Recorder, lerp, type BaseFrame } from '../replay';
+import { drawTouchControls, input, isShotTap, readControls } from '../input';
+import { RIONI, type Rione } from '../rioni';
+import {
+  ANELLI_DQ_TIME,
+  ANELLI_STD_TIME,
+  RING_SPECS,
+  SARACINO_DQ_TIME,
+  SARACINO_STD_TIME,
+  saracinoPoints,
+  scoreRun,
+  type RioneId,
+  type RunResult,
+} from '../rules';
+import { L, LANE_IN, R, RAIL_OUT, S_LINE, S_RINGS, S_SAR, distToCurve, stadiumPath, trackProject } from '../track';
+import { MOUSE_FOLLOW, MOUSE_WOBBLE, mouseTargetCm } from '../three/mouseaim';
+import { acquireRider, releaseRider, type Rider } from '../three/rider';
+import { acquirePerson, releasePerson, type FieldPerson } from '../three/people';
+import { RING_OFFSET, RING_VIS, SAR_DISK_OFFSET, SAR_DISK_VIS, trackPos } from '../three/world';
+import { COL, H, SANS, W, drawEdgeWarning, drawFlagCount, drawPenaltyPopup, hudBar, drawButton, drawShield, parchment, pressButtons, text, type Button } from '../ui';
+
+// valori del cavallo "medio": ogni rione li moltiplica per le caratteristiche del suo cavallo
+const VMAX = 13.4; // due giri perfetti a tutto gas ≈ 34,5 s; una buona corsa vera 35–36 s (al Palio di solito 37)
+const VCRUISE = 11; // senza spronare il cavallo galoppa comunque vivace
+const VBRAKE = 5;
+const VCURVE = 15; // velocità di riferimento per la curva: tenuta alta, a galoppo pieno la curva si prende
+const ACC = 3.4;
+const SHOT_ZONE = { ring: 7, saracino: 8 }; // metri prima del bersaglio da cui la lancia ci arriva
+const PRE_TIME = 30; // secondi per superare la linea del Saracino: poi il tempo parte comunque
+const DEC = 2.6;
+const BRAKE = 5.5;
+const REACH = 1.0; // quanto la lancia arriva di lato
+const AIM_WINDOW = 15; // il rallentatore parte 15 m prima del bersaglio
+const SLOWMO = 0.28;
+const FLAG_O = LANE_IN - R; // le bandierine stanno sulla corda interna
+const OUT_LIMIT = LANE_IN - R - 2.2; // quattro zampe fuori: squalifica
+const RAIL_LIMIT = RAIL_OUT - R - 0.7;
+
+interface Target {
+  d: number;
+  kind: 'ring' | 'saracino';
+  ring: number;
+  resolved: boolean;
+}
+
+interface Aim {
+  target: Target;
+  t: number;
+  feel: AimFeel;
+  kx: number; // spostamento della mira con A/D (cm)
+  zone: number; // metri prima del bersaglio da cui si può colpire
+  w1: number;
+  w2: number;
+  p1: number;
+  p2: number;
+  amp: number;
+  cx: number;
+  shift: number; // spostamento dovuto alla traiettoria
+  mouse: boolean; // si sta mirando con il mouse (tasto destro)
+  mx: number;
+  my: number;
+  tipX: number;
+  tipY: number;
+  resolved: boolean;
+  hit: boolean;
+  resultText: string;
+  resultT: number;
+  label: string;
+}
+
+interface Frame extends BaseFrame {
+  flags?: [number, number, number][]; // bandierine abbattute in questo fotogramma (indice, direzione)
+  px: number;
+  pz: number;
+  hd: number;
+  d: number;
+  o: number;
+  latV: number;
+  v: number;
+  tip: THREE.Vector3 | null;
+}
+
+interface Msg {
+  text: string;
+  color: string;
+  t: number;
+}
+
+export class RunScene implements Scene {
+  readonly racing = true;
+  private phase: 'intro' | 'run' | 'aim' | 'done' | 'replay' | 'disk' = 'intro';
+  private introT = 0;
+  private d = -24;
+  // ---- movimento libero: posizione e direzione vere nel campo (la posizione sulla pista si ricava da qui)
+  private px = 0;
+  private pz = 0;
+  private hd = 0;
+  private yawRate = 0;
+  private lineCrossed = false; // superata la linea del Saracino: da qui conta il percorso
+  private offCourseT = 0;
+  private preT = 0; // secondi passati prima del via (partenza libera)
+  private timeForced = false; // scaduti i 30 secondi: il tempo corre anche dietro la linea
+  /** Prima del via: il cavallo è libero dietro la linea, il tempo non corre ancora. */
+  private get preStart(): boolean {
+    return this.d < 0 && !this.timeForced && this.phase !== 'done';
+  }
+  private o = 0; // spostamento laterale (+ verso l'esterno)
+  private latV = 0;
+  private v = 0;
+  private time = 0;
+  private finishTime: number | null = null;
+  private flagsHit = 0;
+  private readonly flagLog: string[] = []; // dove sono cadute ("1ª curva"…)
+  private popups: { x: number; z: number; t: number }[] = [];
+  private pendingFlags: [number, number, number][] = [];
+  private curveNo = 0;
+  private wasCurve = false;
+  private innerWarn = 0; // 0…1: quanto si è vicini alle bandierine in curva
+  private dq = '';
+  private readonly targets: Target[];
+  private readonly totalDist: number;
+  private aim: Aim | null = null;
+  private readonly rings = [false, false, false];
+  private sarPoints = 0;
+  private msgs: Msg[] = [];
+  private result: RunResult | null = null;
+  private buttons: Button[] = [];
+  private readonly rione: Rione;
+  private readonly rider: Rider;
+  private clock = 0;
+  private railT = 0;
+  private dustT = 0;
+  private readonly camPos = new THREE.Vector3();
+  private readonly camLook = new THREE.Vector3();
+  private camInit = false;
+  private readonly horse: HorseStats;
+  private readonly stamina: Stamina;
+  private readonly vmax: number;
+  private readonly vcurve: number;
+  private readonly grip: number;
+  // replay del colpo al Saracino
+  private readonly rec = new Recorder<Frame>();
+  private pendingEv = 0;
+  private sarHit: { x: number; y: number } | null = null;
+  private sarHitWorld: THREE.Vector3 | null = null;
+  private replay: Playback<Frame> | null = null;
+  private replayT = 0;
+  private replayHit = 0;
+  private replaySaved: { d: number; o: number; v: number; latV: number; px: number; pz: number; hd: number } | null = null;
+  private doneT = 0;
+  private replayed = false;
+  // partenza a tempo
+  private startHeld = false; // W era già premuto: per lo scatto serve una nuova pressione
+  private startBonus = 0; // secondi dopo il VIA in cui la pressione vale ancora
+  // rischio in curva
+  private slip = 0;
+  private stumbleT = 0;
+  private fallen = false;
+  private fallHeading = 0;
+  // fiato e volata
+  private snortT = 0;
+  private tiredSaid = false;
+  private sprint = false;
+  private readonly cond: Conditions;
+
+  constructor(
+    private readonly game: Game,
+    private readonly kind: 'anelli' | 'saracino',
+    private readonly rioneId: RioneId,
+    private readonly provaLabel: string,
+    private readonly onDone: (r: RunResult) => void,
+  ) {
+    this.rione = RIONI[rioneId];
+    this.horse = HORSES[rioneId];
+    this.stamina = new Stamina(this.horse);
+    this.cond = game.tournament?.cond ?? CALM;
+    const gf = groundFactor(this.cond);
+    this.vmax = VMAX * this.horse.vmax * gf.vmax;
+    this.vcurve = VCURVE * this.horse.grip * gf.grip;
+    this.grip = (this.vcurve * this.vcurve) / R; // oltre questa accelerazione laterale il cavallo si allarga
+    const rel = (s: number) => (((s - S_LINE) % L) + L) % L;
+    if (kind === 'anelli') {
+      // Tutti e tre gli anelli al 1° giro: il 7 cm da solo, la curva, poi subito 6 e 5 cm.
+      // Il 2° giro conta solo per il tempo.
+      this.targets = [
+        { d: rel(S_RINGS[0]), kind: 'ring', ring: 0, resolved: false },
+        { d: rel(S_RINGS[1]), kind: 'ring', ring: 1, resolved: false },
+        { d: rel(S_RINGS[2]), kind: 'ring', ring: 2, resolved: false },
+      ];
+      this.totalDist = 2 * L;
+    } else {
+      this.targets = [{ d: rel(S_SAR), kind: 'saracino', ring: -1, resolved: false }];
+      this.totalDist = L;
+    }
+    const w = game.world;
+    w.setMode('track');
+    w.ringGroup.visible = kind === 'anelli';
+    this.rider = acquireRider(this.rione);
+    this.rider.setLanceSide(kind === 'anelli' ? 1 : -1);
+    w.scene.add(this.rider.root);
+    // in campo: giudice (nero), maestro d'armi e collaboratore del rione in gara, dentro la pista dopo la linea
+    const spots: [FieldPerson, number, number][] = [
+      [acquirePerson('giudice', null), S_LINE + 3, LANE_IN - R - 3.5],
+      [acquirePerson('maestro', rioneId), S_LINE + 7, LANE_IN - R - 5],
+      [acquirePerson('collaboratore', rioneId), S_LINE + 9, LANE_IN - R - 5.5],
+    ];
+    for (const [p, s, o] of spots) {
+      const tp = trackPos(s, o);
+      p.place(tp.x, tp.z, tp.h + Math.PI / 2); // guardano la pista
+      w.scene.add(p.root);
+      this.people.push(p);
+    }
+    w.markSaracino(null);
+    w.resetSaracino();
+    this.setFromTrack(this.d, 0);
+    this.placeRider(0);
+    game.warmUp(); // niente scatti a metà corsa
+  }
+
+  /** Pausa: si può ricominciare finché la tornata non è conclusa. */
+  canRestart(): boolean {
+    return this.phase === 'intro' || this.phase === 'run' || this.phase === 'aim';
+  }
+
+  restart(): void {
+    this.dispose();
+    this.game.go(new RunScene(this.game, this.kind, this.rioneId, this.provaLabel, this.onDone));
+  }
+
+  private readonly people: FieldPerson[] = [];
+
+  dispose(): void {
+    const w = this.game.world;
+    for (const p of this.people) releasePerson(p);
+    this.people.length = 0;
+    releaseRider(this.rider);
+    w.setGuide(null);
+    w.focus = null;
+  }
+
+  /** Solo per le prove: parte già avanti nella tornata (es. ?prova=saracino&da=200). */
+  skipTo(d: number): void {
+    this.d = d;
+    this.setFromTrack(d, 0);
+    if (d >= 0) this.lineCrossed = true;
+    for (const t of this.targets) if (t.d < d) t.resolved = true;
+    this.placeRider(0);
+  }
+
+  private get std(): number {
+    return this.kind === 'anelli' ? ANELLI_STD_TIME : SARACINO_STD_TIME;
+  }
+
+  private sAt(d: number): number {
+    return S_LINE + d;
+  }
+
+  private nextTarget(): Target | undefined {
+    return this.targets.find((t) => !t.resolved);
+  }
+
+  /** Mette il cavallo sulla pista a distanza d dalla linea, spostato di o, rivolto nel senso di marcia. */
+  private setFromTrack(d: number, o: number): void {
+    const p = trackPos(this.sAt(d), o);
+    this.px = p.x;
+    this.pz = p.z;
+    this.hd = p.h;
+    this.o = o;
+  }
+
+  /** Differenza tra due direzioni, tra −π e π. */
+  private static angDiff(a: number, b: number): number {
+    return Math.atan2(Math.sin(a - b), Math.cos(a - b));
+  }
+
+  /** Posizione ideale (laterale) per arrivare con la lancia sul bersaglio. */
+  private idealOffset(t: Target): number {
+    return t.kind === 'ring' ? RING_OFFSET - REACH : SAR_DISK_OFFSET + REACH;
+  }
+
+  // ---------------------------------------------------------------- logica
+
+  update(dt: number): void {
+    this.clock += dt;
+    for (const p of this.people) p.update(dt);
+    // il giudice tiene alta la bandiera finché non si parte
+    this.people[0]?.raiseFlag(this.preStart);
+    for (const m of this.msgs) m.t += dt;
+    for (const p of this.popups) p.t += dt;
+    this.popups = this.popups.filter((p) => p.t < 1.4);
+    this.msgs = this.msgs.filter((m) => m.t < 1.8);
+
+    if (this.phase === 'intro') {
+      // partenza libera: il cavallo è fermo dietro la linea e si muove come vuoi; il tempo parte alla linea
+      this.phase = 'run';
+      this.v = 0;
+      this.preT = 0;
+    }
+    if (this.preStart && this.phase === 'run') {
+      const before = Math.ceil(PRE_TIME - this.preT);
+      this.preT += dt;
+      const left = PRE_TIME - this.preT;
+      if (left <= 5 && Math.ceil(left) !== before) this.game.sfx.beep(false);
+      if (left <= 0) {
+        this.timeForced = true;
+        this.say('30 secondi scaduti: il tempo parte!', '#ff8a5b');
+        this.game.sfx.beep(true);
+      }
+    }
+
+    // scatto: chi preme W appena dopo il VIA parte più forte
+    if (this.startBonus > 0) {
+      const spur = readControls().spur;
+      if (spur && !this.startHeld) {
+        const late = 0.7 - this.startBonus;
+        if (late < 0.25) {
+          this.v = 10;
+          this.say('Partenza perfetta!', '#7dff8a');
+        } else {
+          this.v = 8.5;
+          this.say('Buona partenza', '#ffffff');
+        }
+        this.startBonus = 0;
+      } else {
+        this.startBonus = Math.max(0, this.startBonus - dt);
+      }
+      this.startHeld = spur;
+    }
+
+    if (this.phase === 'replay') {
+      this.updateReplay(dt);
+      return;
+    }
+
+    if (this.phase === 'run') {
+      this.advance(dt, true);
+      const next = this.nextTarget();
+      if (next && !this.dq && this.d >= next.d - AIM_WINDOW) this.startAim(next);
+    } else if (this.phase === 'aim' && this.aim) {
+      const a = this.aim;
+      a.t += dt;
+      // al Saracino il rallentatore è più marcato
+      this.advance(dt * (a.target.kind === 'saracino' ? SLOWMO * 0.75 : SLOWMO), false);
+      if (!a.resolved) {
+        // il mirino segue il ritmo del galoppo; W trattiene il respiro
+        const c = readControls();
+        a.feel.update(dt, c.spur, this.rider.stridePhase, this.rider.calmPhase);
+        const m0 = a.feel.mul * this.horse.calm * diff().wobble * (1 + 0.5 * this.stamina.tired);
+        const oscX = a.amp * m0 * Math.sin(a.w1 * a.t + a.p1) + 0.5 * a.feel.env * Math.sin(a.t * 5.3);
+        const oscY = a.amp * 0.72 * m0 * Math.sin(a.w2 * a.t + a.p2) + a.amp * 0.4 * a.feel.bob * (1 - 0.5 * a.feel.focus);
+        // A/D spostano la lancia di lato (con la tastiera e i tasti ◀ ▶ del telefono)
+        const lim = a.target.kind === 'ring' ? 5 : 16;
+        a.kx = Math.max(-lim, Math.min(lim, a.kx + c.steer * dt * (a.target.kind === 'ring' ? 4 : 10)));
+        const wind = windDrift(this.cond, this.clock, a.target.kind === 'ring');
+        const m = this.mouseCm(a);
+        if (m) {
+          // tasto destro: la lancia segue il mouse, con un po' di ritardo e il tremolio del galoppo
+          if (!a.mouse) {
+            a.mx = a.tipX - a.shift;
+            a.my = a.tipY;
+            a.mouse = true;
+          }
+          const k = Math.min(1, dt * MOUSE_FOLLOW);
+          // il braccio arriva fino a un certo punto: la traiettoria sbagliata non si recupera del tutto col mouse
+          a.mx += (Math.max(-lim, Math.min(lim, m.x)) - a.mx) * k;
+          a.my += (Math.max(-lim, Math.min(lim, m.y)) - a.my) * k;
+          a.tipX = a.mx + a.shift + oscX * MOUSE_WOBBLE + wind;
+          a.tipY = a.my + oscY * MOUSE_WOBBLE;
+        } else {
+          a.mouse = false;
+          a.tipX = a.cx + a.kx + oscX + wind;
+          a.tipY = oscY;
+        }
+        if (this.queuedShot > 0) {
+          this.queuedShot -= dt;
+          if (a.target.d - this.d <= a.zone) {
+            this.queuedShot = 0;
+            this.resolveShot(false);
+          }
+        }
+        if (!a.resolved && this.d >= a.target.d + 0.6) this.resolveShot(true);
+      } else {
+        a.resultT += dt;
+        if (a.resultT > 1.1) {
+          this.aim = null;
+          this.phase = 'run';
+          this.rider.aimLanceAt(null);
+        }
+      }
+    } else if (this.phase === 'done' || this.phase === 'disk') {
+      this.doneT += dt;
+      this.v = Math.max(0, this.v - 5 * dt);
+      this.advance(dt, false);
+      // dopo il traguardo: replay del colpo al Saracino
+      if (this.phase === 'done' && !this.replayed && !this.fallen && this.doneT > 1.4 && this.rec.frames.length > 10 && this.sarHit) this.startReplay();
+    }
+    this.record(dt);
+    if (this.finishTime === null && this.d >= this.totalDist) {
+      this.finishTime = this.time - (this.d - this.totalDist) / Math.max(1, this.v);
+      this.time = this.finishTime;
+    }
+    if ((this.finishTime !== null || this.dq) && this.phase === 'run') this.finish();
+    this.updateCamera(dt);
+  }
+
+  private lastGdt = 0;
+
+  private advance(gdt: number, control: boolean): void {
+    this.lastGdt = gdt;
+    const c = control ? readControls() : { spur: false, brake: false, steer: 0 };
+    // fiato: spronare lo consuma, da stanco il cavallo perde un po' di velocità
+    // volata: nel rettilineo finale si può spingere oltre, ma il fiato va via il doppio più in fretta
+    this.sprint = control && this.d > this.totalDist - (this.kind === 'anelli' ? 90 : 70) && this.d < this.totalDist && this.stamina.value > 0.12;
+    if (this.phase !== 'done') this.stamina.update(gdt, control && c.spur && this.v > VCRUISE - 0.5, this.sprint ? 2 : 1);
+    const vmax = this.vmax * (1 - 0.07 * this.stamina.tired) * (this.sprint ? 1.06 : 1) * (this.fallen ? 0 : 1) * (this.stumbleT > 0 ? 0.8 : 1);
+    if (control && c.spur && this.stamina.tired > 0.3) {
+      this.snortT -= gdt;
+      if (this.snortT <= 0) {
+        this.snortT = 2.4;
+        this.game.sfx.snort();
+        if (!this.tiredSaid) {
+          this.tiredSaid = true;
+          this.say('Il cavallo è stanco: fallo rifiatare', '#ffb36b');
+        }
+      }
+    }
+    if (control) {
+      if (this.preStart && !c.spur) {
+        // dietro la linea: senza W il cavallo si ferma; con S indietreggia al passo per prendere la rincorsa
+        if (c.brake) this.v = Math.max(-1.6, this.v - 4 * gdt);
+        else this.v = this.v > 0 ? Math.max(0, this.v - 3 * gdt) : Math.min(0, this.v + 3 * gdt);
+      } else if (c.spur) this.v = Math.min(vmax, this.v + ACC * this.horse.acc * (1 - 0.3 * this.stamina.tired) * gdt);
+      else if (this.v > vmax) this.v = Math.max(vmax, this.v - DEC * gdt);
+      else if (c.brake) this.v = Math.max(VBRAKE, this.v - BRAKE * gdt);
+      else if (this.v > VCRUISE) this.v = Math.max(VCRUISE, this.v - DEC * gdt);
+      else this.v = Math.min(VCRUISE, this.v + 2 * gdt);
+    }
+    // ---- sterzo libero: A/D (o il joystick) fanno girare il cavallo; senza comandi in gara segue la pista da solo
+    const here = trackProject(this.px, this.pz);
+    const racing = this.lineCrossed && this.phase !== 'done';
+    const r0 = R + here.offset;
+    let demand: number;
+    let assistFf = 0;
+    // zona morta: i piccoli movimenti del pollice non contano
+    const steer = Math.abs(c.steer) > 0.15 ? c.steer : 0;
+    const steering = steer !== 0;
+    // a galoppo pieno si gira in modo più ampio e progressivo
+    const maxYaw = Math.min(1.9, 0.6 + 8 / (Math.abs(this.v) + 2));
+    const assisted = (racing || this.phase === 'aim' || this.phase === 'done') && Math.abs(RunScene.angDiff(here.heading, this.hd)) < 1.2;
+    if (assisted) {
+      // aiuto: il cavallo prende la curva da solo e si rimette nel verso della pista; lo sterzo si somma
+      const ff = here.curve ? -this.v / Math.max(6, r0) : 0;
+      assistFf = ff;
+      demand = ff + RunScene.angDiff(here.heading, this.hd) * (steering ? 1.2 : 2.2) + steer * maxYaw;
+    } else {
+      demand = steer * maxYaw;
+    }
+    if (this.fallen) demand = 0;
+    // in curva serve "aderenza": oltre il limite il cavallo non gira abbastanza (si allarga)
+    const speed = Math.max(0.5, Math.abs(this.v));
+    const needDemand = Math.abs(demand) * speed;
+    const limit = this.grip * 1.05;
+    let yaw = demand;
+    if (needDemand > limit && this.v > 3) yaw = (Math.sign(demand) * limit) / speed;
+    this.yawRate += (yaw - this.yawRate) * Math.min(1, gdt * 8);
+    this.hd += this.yawRate * gdt;
+    this.px += Math.cos(this.hd) * this.v * gdt;
+    this.pz += Math.sin(this.hd) * this.v * gdt;
+    if (this.phase !== 'done' && this.v > 6) {
+      // troppo forte in curva: il cavallo perde l'appoggio; se insisti, il cavaliere cade
+      // conta quanto si chiede alla curva: sterzando, la richiesta del giocatore; con l'aiuto, la curva stessa
+      // perde l'appoggio solo se si esagera davvero (e a lungo)
+      const over = (steering ? needDemand : Math.abs(assistFf) * speed) / this.grip - 1.3;
+      if (over > 0 && !this.fallen && this.v > 10) this.slip += over * gdt * 2.5;
+    }
+
+    // ---- dove si è sulla pista
+    let pr = trackProject(this.px, this.pz);
+    // staccionata esterna: non si attraversa
+    if (pr.offset > RAIL_LIMIT) {
+      const q = trackPos(pr.s, RAIL_LIMIT);
+      this.px = q.x;
+      this.pz = q.z;
+      this.hd += RunScene.angDiff(pr.heading, this.hd) * Math.min(1, gdt * 4);
+      this.v = Math.max(Math.min(this.v, 6), this.v - 6 * gdt);
+      this.railT += gdt;
+      if (this.railT > 0.3) {
+        this.say('Staccionata!', '#ffb36b');
+        this.railT = -1.5;
+      }
+      pr = trackProject(this.px, this.pz);
+    } else {
+      this.railT = Math.min(this.railT, 0);
+    }
+    this.o = pr.offset;
+    this.latV = 0;
+    const s = pr.s;
+    const p = { x: this.px, z: this.pz, h: this.hd, curve: pr.curve };
+
+    this.slip = Math.max(0, this.slip - gdt * 1.0);
+    this.stumbleT = Math.max(0, this.stumbleT - gdt);
+    if (this.slip > 1 && !this.fallen && !this.dq) {
+      this.slip = 0;
+      if (this.stumbleT > 0) {
+        this.fallen = true;
+        this.dq = 'Caduta del cavaliere';
+        this.say('CADUTA! Il cavaliere è a terra', '#ff4b4b');
+        this.game.sfx.thud();
+        this.game.sfx.gasp(0.3);
+        // il cavallo scivola giù verso l'interno della curva (la sua sinistra se gira a sinistra)
+        this.fallHeading = this.hd;
+        this.rider.fall(this.yawRate <= 0 ? 1 : -1, this.v);
+      } else {
+        this.stumbleT = 3;
+        this.v *= 0.72;
+        this.say('Il cavallo perde l\'appoggio! Rallenta', '#ff8a5b');
+        this.game.sfx.thud();
+      }
+    }
+    if (this.fallen) this.v = Math.max(0, this.v - 7 * gdt); // il cavallo a terra scivola per qualche metro
+    if (p.curve && !this.wasCurve && this.d > 0) this.curveNo++;
+    this.wasCurve = p.curve;
+    // avviso: in curva, troppo vicino alla corda (le bandierine sono lì)
+    const gap = this.o - FLAG_O;
+    this.innerWarn = racing && p.curve && gap < 0.9 && gap > -1.5 ? Math.min(1, (0.9 - gap) / 0.5) : 0;
+    if (racing && this.d > 0 && !this.dq) {
+      const fc = this.game.world.flagContact('track', s, this.px, this.pz, Math.cos(this.hd), Math.sin(this.hd));
+      if (fc?.kind === 'knock') {
+        this.flagsHit++;
+        this.flagLog.push(p.curve ? `${this.curveNo}ª curva` : 'rettilineo');
+        this.popups.push({ x: fc.x, z: fc.z, t: 0 });
+        this.pendingFlags.push([fc.index, fc.dx, fc.dz]);
+        this.say('Bandierina abbattuta! −10', '#ff6b6b');
+        this.game.sfx.thud();
+        this.game.world.kickDust(fc.x, fc.z, this.hd, 8);
+      } else if (fc?.kind === 'brush') {
+        this.say('Sfiorata!', '#ffd27a');
+      }
+      // quattro zampe oltre la corda interna: squalifica
+      if (this.o < OUT_LIMIT) {
+        this.dq = 'Uscita di pista';
+        this.game.sfx.miss();
+      }
+    }
+
+    // ---- avanzamento lungo il percorso (conta solo seguendo la pista, niente scorciatoie)
+    const prev = this.d;
+    const rel = (((s - S_LINE) % L) + L) % L; // da 0 a L dopo la linea
+    if (!this.lineCrossed) {
+      // prima del via: si conta quanto manca alla linea solo se si è sul rettilineo di partenza, già in pista
+      const onStraight = rel > L - 70 && this.o > OUT_LIMIT - 1 && this.o < RAIL_LIMIT + 0.5;
+      const near = rel < 6 && this.o > OUT_LIMIT - 1 && this.o < RAIL_LIMIT + 0.5;
+      const forward = Math.cos(RunScene.angDiff(this.hd, pr.heading)) > 0.3;
+      if (near && prev < 0 && prev > -8 && forward) {
+        this.lineCrossed = true;
+        this.d = rel;
+        if (!this.timeForced) this.game.sfx.beep(true); // linea superata: il tempo parte
+        else this.say('Linea superata', '#ffffff');
+      } else {
+        this.d = onStraight ? rel - L : -60;
+      }
+    } else {
+      // continuità: si sceglie il giro più vicino al valore di prima; salti grossi = scorciatoia, non contano
+      const k = Math.round((prev - rel) / L);
+      const cand = rel + k * L;
+      if (Math.abs(cand - prev) < 6) {
+        this.d = cand;
+        this.offCourseT = 0;
+      } else {
+        this.offCourseT += gdt;
+      }
+    }
+    if (this.finishTime === null && (this.lineCrossed || this.timeForced)) {
+      this.time += this.lineCrossed && prev < 0 && !this.timeForced ? gdt * Math.min(1, this.d / Math.max(0.01, this.d - prev)) : gdt;
+    }
+    this.placeRider(gdt);
+  }
+
+  private placeRider(gdt: number): void {
+    const p = { x: this.px, z: this.pz, h: this.hd };
+    // girando, cavallo e cavaliere si inclinano verso l'interno della curva
+    const wobble = this.stumbleT > 2 ? Math.sin(this.clock * 22) * 0.12 * (this.stumbleT - 2) : 0;
+    if (!this.fallen) this.rider.setBank(Math.atan((this.yawRate * Math.abs(this.v)) / 9.81) * 0.7 + wobble);
+    this.rider.setPose(p.x, p.z, p.h);
+    this.rider.update(gdt, Math.abs(this.v));
+    // zoccoli a tempo con il galoppo (più forti quando si va forte)
+    for (let n = this.rider.takeFootfalls(); n > 0; n--) this.game.sfx.hoof(0.08 + Math.min(1, Math.abs(this.v) / 14) * 0.22);
+    this.dustT += gdt * this.v;
+    if (this.v > 7 && this.dustT > 2.5) {
+      this.dustT = 0;
+      this.game.world.kickDust(p.x, p.z, p.h, this.v);
+    }
+    // lancia: alta in giro, si abbassa negli ultimi 24 m prima del bersaglio
+    const next = this.nextTarget();
+    this.rider.setLanceLower(next && !this.dq && next.d - this.d < 24 ? 1 : this.aim && !this.aim.resolved ? 1 : 0);
+    // segnalini verso il prossimo bersaglio
+    if (next && this.phase === 'run' && next.d - this.d < 45 && next.d - this.d > AIM_WINDOW - 2) {
+      const pts = [];
+      for (let dd = Math.max(this.d + 4, next.d - 32); dd < next.d - 1; dd += 2.4) {
+        pts.push(trackPos(this.sAt(dd), this.idealOffset(next)));
+      }
+      this.game.world.setGuide(pts);
+    } else {
+      this.game.world.setGuide(null);
+    }
+  }
+
+  private updateCamera(dt: number): void {
+    const cam = this.game.world.camera;
+    const p = { x: this.px, z: this.pz, h: this.camH(dt) };
+    const fx = Math.cos(p.h);
+    const fz = Math.sin(p.h);
+    const pos = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    let fov = 58 + Math.max(0, this.v - 10) * 1.3;
+    if (this.phase === 'intro') {
+      const a = p.h + Math.PI * 0.75 - this.introT * 0.35;
+      pos.set(p.x + Math.cos(a) * 6, 2.6, p.z + Math.sin(a) * 6);
+      look.set(p.x, 1.6, p.z);
+      fov = 50;
+    } else if (this.phase === 'done' && this.fallen) {
+      // caduta: niente giri di telecamera, si resta dietro, un po' più in alto, con uno scossone all'impatto
+      const hx = Math.cos(this.fallHeading);
+      const hz = Math.sin(this.fallHeading);
+      const ft = this.rider.fallTime;
+      const shake = ft > 0.5 && ft < 0.9 ? (0.9 - ft) * 0.25 : 0;
+      pos.set(p.x - hx * 7.5 + (Math.random() - 0.5) * shake, 3.4 + (Math.random() - 0.5) * shake, p.z - hz * 7.5);
+      look.set(p.x + hx * 2, 0.7, p.z + hz * 2);
+      fov = 55;
+    } else if (this.phase === 'done') {
+      const a = p.h + Math.PI * 0.4 + this.clock * 0.2;
+      pos.set(p.x + Math.cos(a) * 7, 3, p.z + Math.sin(a) * 7);
+      look.set(p.x, 1.4, p.z);
+      fov = 50;
+    } else if (this.aim) {
+      const target = this.targetCenter(this.aim.target);
+      const side = this.aim.target.kind === 'ring' ? 1 : -1;
+      const rx = -fz * side;
+      const rz = fx * side;
+      // sopra la spalla opposta alla lancia, zoom sul bersaglio
+      pos.set(p.x - fx * 3.2 - rx * 1.2, 3.35, p.z - fz * 3.2 - rz * 1.2);
+      look.copy(target);
+      fov = 34;
+    } else {
+      pos.set(p.x - fx * 5.2, 2.9, p.z - fz * 5.2);
+      look.set(p.x + fx * 8, 1.6, p.z + fz * 8);
+    }
+    const k = this.camInit ? 1 - Math.exp(-dt * (this.aim ? 6 : 4.5)) : 1;
+    this.camInit = true;
+    this.camPos.lerp(pos, k);
+    this.camLook.lerp(look, k);
+    cam.position.copy(this.camPos);
+    cam.lookAt(this.camLook);
+    cam.fov += (fov - cam.fov) * k;
+    cam.updateProjectionMatrix();
+    this.game.world.followShadow(p.x, p.z);
+    // al rallentatore si mette a fuoco il bersaglio e lo sfondo si sfoca
+    this.game.world.focus = this.aim && !this.aim.resolved ? cam.position.distanceTo(look) : null;
+  }
+
+  private targetCenter(t: Target): THREE.Vector3 {
+    const w = this.game.world;
+    if (t.kind === 'ring') return w.rings[t.ring].getWorldPosition(new THREE.Vector3());
+    return w.saracinoDisk.getWorldPosition(new THREE.Vector3());
+  }
+
+  private mouseCm(a: Aim): { x: number; y: number } | null {
+    const h = trackPos(this.sAt(a.target.d), 0).h;
+    const cm = (a.target.kind === 'ring' ? RING_VIS : SAR_DISK_VIS) / 100;
+    return mouseTargetCm(this.game.world.camera, this.targetCenter(a.target), new THREE.Vector3(-Math.sin(h), 0, Math.cos(h)), cm);
+  }
+
+  /** Punto del mondo dove si trova la punta della lancia (tip in cm sul bersaglio). */
+  private tipWorld(a: Aim): THREE.Vector3 {
+    const c = this.targetCenter(a.target);
+    const h = trackPos(this.sAt(a.target.d), 0).h;
+    const cm = (a.target.kind === 'ring' ? RING_VIS : SAR_DISK_VIS) / 100;
+    const right = new THREE.Vector3(-Math.sin(h), 0, Math.cos(h));
+    return c.addScaledVector(right, a.tipX * cm).add(new THREE.Vector3(0, -a.tipY * cm, 0)).addScaledVector(new THREE.Vector3(Math.cos(h), 0, Math.sin(h)), -0.05);
+  }
+
+  private startAim(t: Target): void {
+    const speed = this.v / 12;
+    const isRing = t.kind === 'ring';
+    const w1 = (2.0 * speed + 0.4) * (isRing ? 0.8 : 0.68); // mirino più lento
+    const err = isRing ? this.o + REACH - RING_OFFSET : this.o - REACH - SAR_DISK_OFFSET;
+    // fino a 40 cm fuori traiettoria non conta, oltre sposta il mirino (6 cm per metro)
+    const shift = Math.sign(err) * Math.min(12, Math.max(0, Math.abs(err) - 0.4) * 6);
+    this.aim = {
+      target: t,
+      t: 0,
+      feel: new AimFeel(),
+      kx: 0,
+      zone: SHOT_ZONE[t.kind] * diff().zone,
+      w1,
+      w2: w1 * 1.43,
+      p1: Math.random() * Math.PI * 2,
+      p2: Math.random() * Math.PI * 2,
+      // Saracino: il mirino parte già verso il bordo esterno (il 60) e trema un po' meno
+      amp: isRing ? 3.2 + Math.max(0, this.v - 11) * 0.35 : 8.1,
+      cx: (isRing ? 0 : 9) + shift,
+      shift,
+      mouse: false,
+      mx: 0,
+      my: 0,
+      tipX: 0,
+      tipY: 0,
+      resolved: false,
+      hit: false,
+      resultText: '',
+      resultT: 0,
+      label: isRing
+        ? `Anello da ${RING_SPECS[t.ring].diamCm} cm · ${RING_SPECS[t.ring].points} punti`
+        : 'Il Saracino · il bordo esterno vale 60',
+    };
+    if (Math.abs(err) > 0.8) this.say(err > 0 ? 'Troppo largo!' : 'Troppo stretto!', '#ffb36b');
+    this.phase = 'aim';
+    this.game.world.setGuide(null);
+  }
+
+  private resolveShot(timeout: boolean): void {
+    const a = this.aim!;
+    a.resolved = true;
+    a.target.resolved = true;
+    const w = this.game.world;
+    let points = 0;
+    if (a.target.kind === 'ring') {
+      const spec = RING_SPECS[a.target.ring];
+      a.hit = !timeout && Math.hypot(a.tipX, a.tipY) <= spec.diamCm / 2 - 0.2 + diff().tol;
+      this.rings[a.target.ring] = a.hit;
+      points = a.hit ? spec.points : 0;
+      if (a.hit) w.rings[a.target.ring].visible = false;
+      a.resultText = timeout ? 'Troppo tardi!' : a.hit ? `PRESO! +${points}` : 'Mancato!';
+    } else {
+      points = timeout ? 0 : saracinoPoints(a.tipX, a.tipY);
+      a.hit = points > 0;
+      this.sarPoints = points;
+      if (!timeout) {
+        this.sarHit = { x: a.tipX, y: a.tipY };
+        this.sarHitWorld = this.tipWorld(a);
+        if (Math.hypot(a.tipX, a.tipY) <= 15) w.markSaracino(this.sarHitWorld);
+        this.pendingEv |= EV_THRUST | (a.hit ? EV_HIT | EV_CHEER : 0);
+      }
+      if (a.hit) w.spinSaracino();
+      a.resultText = timeout ? 'Troppo tardi!' : a.hit ? `${points} PUNTI!` : 'Disco mancato!';
+    }
+    if (!timeout) this.rider.thrust();
+    if (a.hit) {
+      this.game.sfx.hit();
+      this.rider.cheer();
+      w.cheerCrowd(points >= 25 ? 1 : 0.5);
+    } else {
+      this.game.sfx.miss();
+    }
+  }
+
+  private finish(): void {
+    this.phase = 'done';
+    this.doneT = 0;
+    this.rec.on = false;
+    this.game.world.setGuide(null);
+    const dq = !!this.dq;
+    const time = dq ? (this.kind === 'anelli' ? ANELLI_DQ_TIME : SARACINO_DQ_TIME) : this.finishTime!;
+    this.result =
+      this.kind === 'anelli'
+        ? { kind: 'anelli', rings: [...this.rings], time, flags: this.flagsHit, dq }
+        : { kind: 'saracino', points: this.sarPoints, time, flags: this.flagsHit, dq, ...(this.sarHit && !dq ? { hit: this.sarHit } : {}) };
+    this.game.sfx.drumroll();
+    const r = this.result;
+    this.autoT = 0;
+    this.buttons = [{
+      x: W / 2 - 110, y: 404, w: 220, h: 50, label: 'Continua', primary: true,
+      onClick: () => {
+        this.dispose();
+        this.onDone(r);
+      },
+    }];
+  }
+
+  /** Registra il passaggio al Saracino per il replay. */
+  private record(_dt: number): void {
+    if (this.kind !== 'saracino' || this.phase === 'done') return;
+    const t = this.targets[0];
+    if (!this.rec.on && this.rec.frames.length === 0 && this.d >= t.d - AIM_WINDOW - 14) this.rec.on = true;
+    if (this.rec.on && this.d > t.d + 16) this.rec.on = false;
+    if (!this.rec.on) return;
+    const a = this.aim;
+    // nel replay il colpo si vede quando la lancia arriva davvero al disco
+    const reached = this.d >= t.d - 1.8;
+    if (a && !a.resolved) this.lastTip = this.tipWorld(a);
+    const held = this.pendingEv !== 0 && !reached;
+    this.rec.push({
+      flags: this.pendingFlags.length ? this.pendingFlags.splice(0) : undefined,
+      px: this.px,
+      pz: this.pz,
+      hd: this.hd,
+      dt: this.lastGdt,
+      ev: held ? 0 : this.pendingEv,
+      d: this.d,
+      o: this.o,
+      latV: this.latV,
+      v: this.v,
+      tip: (a && !a.resolved) || held ? this.lastTip : null,
+    });
+    if (!held) this.pendingEv = 0;
+  }
+
+  private lastTip: THREE.Vector3 | null = null;
+
+  private startReplay(): void {
+    this.replayed = true;
+    this.replay = new Playback(this.rec.frames);
+    this.replayHit = Math.max(0, this.replay.timeOf(EV_THRUST));
+    this.replayT = 0;
+    this.replaySaved = { d: this.d, o: this.o, v: this.v, latV: this.latV, px: this.px, pz: this.pz, hd: this.hd };
+    this.phase = 'replay';
+    this.game.world.resetSaracino();
+    this.game.world.showSaracinoMark(false);
+    // le bandierine abbattute in questo tratto tornano in piedi: nel replay si rivedono cadere
+    for (const f of this.rec.frames) for (const [i] of f.flags ?? []) this.game.world.flagStand('track', i);
+    this.camInit = false;
+  }
+
+  /** Velocità del replay: normale, poi rallentatore spinto sul colpo, poi metà velocità. */
+  private replaySpeed(t: number): number {
+    if (t < this.replayHit - 0.2) return 1;
+    if (t < this.replayHit + 0.12) return 0.12;
+    return 0.5;
+  }
+
+  private updateReplay(dt: number): void {
+    const pb = this.replay!;
+    this.replayT += dt;
+    const ev = pb.advance(dt * this.replaySpeed(pb.t));
+    for (const f of pb.crossed) for (const [i, dx, dz] of f.flags ?? []) this.game.world.flagKnock('track', i, dx, dz);
+    const { a, b, f } = pb.sample();
+    this.d = lerp(a.d, b.d, f);
+    this.o = lerp(a.o, b.o, f);
+    this.v = lerp(a.v, b.v, f);
+    this.px = lerp(a.px, b.px, f);
+    this.pz = lerp(a.pz, b.pz, f);
+    this.hd = a.hd + RunScene.angDiff(b.hd, a.hd) * f;
+    this.yawRate = 0;
+    if (ev & EV_THRUST) {
+      this.rider.thrust();
+      this.game.world.showSaracinoMark(true);
+    }
+    if (ev & EV_HIT) this.game.world.spinSaracino();
+    if (ev & EV_CHEER) this.rider.cheer();
+    const tip = a.tip && b.tip ? a.tip.clone().lerp(b.tip, f) : b.tip;
+    this.rider.aimLanceAt(tip);
+    this.placeRider(dt * this.replaySpeed(pb.t));
+    this.updateReplayCamera(dt);
+    if (pb.done) this.endReplay();
+  }
+
+  private camHeading = 0;
+  private camHInit = false;
+
+  /** Direzione della telecamera: segue quella del cavallo con un po' di ritardo (niente scatti girando). */
+  private camH(dt: number): number {
+    if (!this.camHInit) {
+      this.camHeading = this.hd;
+      this.camHInit = true;
+    }
+    this.camHeading += RunScene.angDiff(this.hd, this.camHeading) * Math.min(1, dt * 5);
+    return this.camHeading;
+  }
+
+  private updateReplayCamera(dt: number): void {
+    const cam = this.game.world.camera;
+    const pb = this.replay!;
+    const p = { x: this.px, z: this.pz, h: this.hd };
+    const fx = Math.cos(p.h);
+    const fz = Math.sin(p.h);
+    const rx = -fz; // destra del cavaliere
+    const rz = fx;
+    const disk = this.game.world.saracinoDisk.getWorldPosition(new THREE.Vector3());
+    const pos = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    let fov = 45;
+    if (pb.t < this.replayHit - 0.2) {
+      // di lato, dalla parte opposta al Saracino: si vede il cavallo arrivare
+      pos.set(p.x + rx * 7 + fx * 3, 2.1, p.z + rz * 7 + fz * 3);
+      look.set(p.x + fx * 2, 1.5, p.z + fz * 2);
+      fov = 50;
+    } else if (pb.t < this.replayHit + 0.12) {
+      // ravvicinata sul disco: la lancia che arriva
+      const h = trackPos(this.sAt(this.targets[0].d), 0).h;
+      const hx = Math.cos(h);
+      const hz = Math.sin(h);
+      pos.set(disk.x + hx * 2.4 - hz * 1.1, disk.y + 0.35, disk.z + hz * 2.4 + hx * 1.1);
+      look.set(disk.x - hx * 0.6, disk.y - 0.05, disk.z - hz * 0.6);
+      fov = 38;
+    } else {
+      // il Saracino che gira, dall'alto
+      const a = this.replayT * 0.5;
+      const sp = this.game.world.saracino.position;
+      pos.set(sp.x + Math.cos(a) * 6, 3.4, sp.z + Math.sin(a) * 6);
+      look.set(sp.x, 1.9, sp.z);
+      fov = 48;
+    }
+    const cut = !this.camInit || pos.distanceTo(this.camPos) > 4;
+    const k = cut ? 1 : 1 - Math.exp(-dt * 8);
+    this.camInit = true;
+    this.camPos.lerp(pos, k);
+    this.camLook.lerp(look, k);
+    cam.position.copy(this.camPos);
+    cam.lookAt(this.camLook);
+    cam.fov = cut ? fov : cam.fov + (fov - cam.fov) * k;
+    cam.updateProjectionMatrix();
+    this.game.world.followShadow(p.x, p.z);
+    this.game.world.focus = null;
+  }
+
+  private endReplay(): void {
+    // se il replay è stato saltato, le bandierine tornano giù
+    for (const f of this.rec.frames) for (const [i, dx, dz] of f.flags ?? []) this.game.world.flagKnock('track', i, dx, dz);
+    if (this.replaySaved) {
+      Object.assign(this, this.replaySaved);
+      this.replaySaved = null;
+    }
+    this.rider.aimLanceAt(null);
+    this.game.world.showSaracinoMark(true);
+    this.phase = 'disk';
+    this.camInit = false;
+    this.diskButtons = [
+      { x: W / 2 - 230, y: 452, w: 210, h: 46, label: 'Rivedi', onClick: () => this.startReplay() },
+      { x: W / 2 + 20, y: 452, w: 210, h: 46, label: 'Continua', primary: true, onClick: () => (this.phase = 'done') },
+    ];
+  }
+
+  private diskButtons: Button[] = [];
+  private autoT = 0; // si continua da soli dopo qualche secondo
+  private queuedShot = 0; // colpo chiesto un attimo prima della zona verde: parte appena ci si entra
+
+  private say(t: string, color: string): void {
+    if (this.msgs.some((m) => m.text === t && m.t < 0.8)) return;
+    this.msgs.push({ text: t, color, t: 0 });
+  }
+
+  down(x: number, y: number): void {
+    if (this.phase === 'replay') {
+      this.endReplay(); // clic: salta il replay
+      return;
+    }
+    if (this.phase === 'done' && this.fallen && this.doneT < 5) return;
+    if (this.phase === 'disk' || (this.phase === 'done' && (this.replayed || !this.sarHit))) {
+      pressButtons(this.phase === 'disk' ? this.diskButtons : this.buttons, x, y);
+      return;
+    }
+    if (this.phase === 'aim' && this.aim && !this.aim.resolved && isShotTap(x, y)) {
+      const a = this.aim;
+      // la lancia arriva al bersaglio solo da vicino
+      if (a.target.d - this.d > a.zone) {
+        // un attimo prima: il colpo viene tenuto e parte appena si entra nella zona verde
+        if (a.target.d - this.d - a.zone < 3.5) this.queuedShot = 0.6;
+        else this.say('Troppo lontano! Aspetta la zona verde', '#ffb36b');
+        return;
+      }
+      this.resolveShot(false);
+    }
+  }
+
+  up(): void {}
+
+  // ---------------------------------------------------------------- disegno
+
+  /** "−10" sopra le bandierine abbattute. */
+  private drawPopups(g: CanvasRenderingContext2D): void {
+    const cam = this.game.world.camera;
+    const v = new THREE.Vector3();
+    for (const p of this.popups) {
+      v.set(p.x, 1.5, p.z).project(cam);
+      if (v.z > 1) continue;
+      drawPenaltyPopup(g, ((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H, p.t);
+    }
+  }
+
+  draw(g: CanvasRenderingContext2D): void {
+    if (this.phase === 'run' || this.phase === 'aim') drawEdgeWarning(g, -1, this.innerWarn, this.clock);
+    this.drawPopups(g);
+    if (this.phase === 'replay') {
+      this.drawReplay(g);
+      return;
+    }
+    if (this.phase === 'disk') {
+      this.drawDiskCard(g);
+      return;
+    }
+    if (this.aim) {
+      // punta la lancia 3D verso il mirino
+      if (!this.aim.resolved) this.rider.aimLanceAt(this.tipWorld(this.aim));
+      this.drawAim(g, this.aim);
+    }
+    this.drawHud(g);
+    this.msgs.forEach((m, i) => {
+      g.globalAlpha = Math.min(1, 1.8 - m.t);
+      text(g, m.text, W / 2, 150 + i * 34 - m.t * 10, 28, { color: m.color, align: 'center', weight: 'bold', shadow: true, font: SANS });
+      g.globalAlpha = 1;
+    });
+    if (this.preStart && this.phase === 'run') this.drawIntro(g);
+    if (this.phase !== 'done') drawTouchControls(g, this.phase === 'aim' && !!this.aim && !this.aim.resolved, false, !!this.aim?.feel.calmNow);
+    // dopo una caduta si lascia vedere la scena per un paio di secondi prima del verdetto
+    const wait = this.fallen && this.doneT < 5;
+    if (this.phase === 'done' && this.result && (this.replayed || !this.sarHit) && !wait) {
+      if (!this.game.paused) this.autoT += 1 / 60;
+      const left = Math.ceil(8 - this.autoT);
+      if (this.buttons[0]) this.buttons[0].label = left > 0 ? `Continua (${left})` : 'Continua';
+      if (this.autoT >= 8) {
+        this.autoT = -999;
+        this.buttons[0]?.onClick();
+        return;
+      }
+      this.drawResult(g);
+    }
+  }
+
+  private drawReplay(g: CanvasRenderingContext2D): void {
+    // bande nere da cinema e scritta REPLAY
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, W, 44);
+    g.fillRect(0, H - 44, W, 44);
+    g.fillStyle = Math.sin(this.replayT * 6) > 0 ? '#e53935' : '#7a1010';
+    g.beginPath();
+    g.arc(30, 22, 8, 0, Math.PI * 2);
+    g.fill();
+    text(g, 'REPLAY · il colpo al Saracino', 48, 29, 20, { color: '#fff', weight: 'bold', font: SANS });
+    text(g, input.touchUI ? 'Tocca per saltare' : 'Clic o SPAZIO per saltare', W - 16, H - 16, 15, { color: '#cbb994', align: 'right', font: SANS });
+    const slow = this.replaySpeed(this.replay!.t) < 0.2;
+    if (slow) text(g, 'RALLENTATORE', W / 2, H - 16, 18, { color: COL.gold, align: 'center', weight: 'bold', font: SANS });
+  }
+
+  /** Il disco ingrandito con il segno del colpo. */
+  private drawDiskCard(g: CanvasRenderingContext2D): void {
+    parchment(g, 230, 40, 500, 476);
+    text(g, 'Il colpo al Saracino', W / 2, 86, 28, { align: 'center', weight: 'bold' });
+    const hit = this.sarHit!;
+    drawSaracinoDisk(g, W / 2, 262, 150, [{ x: hit.x, y: hit.y, color: this.rione.primary, ring: this.rione.secondary }]);
+    const band =
+      this.sarPoints >= 60 ? 'mezzaluna esterna' : this.sarPoints === 40 ? 'sulla linea 20|60' : this.sarPoints > 2 ? 'settore interno' : this.sarPoints === 2 ? 'resto del disco' : 'fuori dal disco';
+    text(g, this.sarPoints ? `${this.sarPoints} punti · ${band}` : 'Disco mancato', W / 2, 438, 22, {
+      align: 'center', weight: 'bold', color: this.sarPoints >= 40 ? COL.good : this.sarPoints ? COL.ink : COL.bad,
+    });
+    for (const b of this.diskButtons) drawButton(g, b);
+  }
+
+  private drawAim(g: CanvasRenderingContext2D, a: Aim): void {
+    // vignettatura del rallentatore
+    const gr = g.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, H * 0.9);
+    gr.addColorStop(0, 'rgba(0,0,0,0)');
+    gr.addColorStop(1, 'rgba(0,0,0,0.45)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = 'rgba(25,16,8,0.8)';
+    g.beginPath();
+    g.roundRect(W / 2 - 230, 54, 460, 34, 10);
+    g.fill();
+    text(g, a.label, W / 2, 72, 18, { color: COL.parchment, align: 'center', baseline: 'middle', weight: 'bold' });
+    if (!a.resolved) this.drawDistance(g, a);
+    if (!a.resolved) {
+      const p = this.tipWorld(a).project(this.game.world.camera);
+      const x = ((p.x + 1) / 2) * W;
+      const y = ((1 - p.y) / 2) * H;
+      // verde nel momento di calma della falcata: è l'attimo giusto per colpire
+      const calm = a.feel.calmNow;
+      const rr = 8 + 6 * a.feel.env * (1 - 0.4 * a.feel.focus);
+      g.strokeStyle = calm ? '#6dff7a' : 'rgba(255,255,255,0.95)';
+      g.lineWidth = calm ? 3.5 : 2.5;
+      g.beginPath();
+      g.arc(x, y, rr, 0, Math.PI * 2);
+      g.moveTo(x - 18, y);
+      g.lineTo(x - 6, y);
+      g.moveTo(x + 6, y);
+      g.lineTo(x + 18, y);
+      g.moveTo(x, y - 18);
+      g.lineTo(x, y - 6);
+      g.moveTo(x, y + 6);
+      g.lineTo(x, y + 18);
+      g.stroke();
+      g.fillStyle = '#ff3b3b';
+      g.beginPath();
+      g.arc(x, y, 3, 0, Math.PI * 2);
+      g.fill();
+      g.globalAlpha = 0.75 + 0.25 * Math.sin(a.t * 9);
+      text(g, input.touchUI ? 'Premi COLPISCI · ◀ ▶ spostano la lancia' : a.mouse ? 'CLIC SINISTRO per colpire!' : 'SPAZIO o clic per colpire · A/D o tasto destro per mirare', W / 2, H - 120, a.mouse ? 30 : 22, {
+        color: '#fff', align: 'center', baseline: 'middle', weight: 'bold', shadow: true, font: SANS,
+      });
+      g.globalAlpha = 1;
+      drawAimFeel(g, a.feel, W / 2, H - 154, input.touchUI, SANS);
+    } else {
+      const s = 1 + Math.max(0, 0.4 - a.resultT) * 1.2;
+      g.save();
+      g.translate(W / 2, H / 2 + 80);
+      g.scale(s, s);
+      text(g, a.resultText, 0, 0, 46, { color: a.hit ? '#7dff8a' : '#ff6b6b', align: 'center', baseline: 'middle', weight: 'bold', shadow: true, font: SANS });
+      g.restore();
+    }
+  }
+
+  /** Barra della distanza dal bersaglio: nella zona verde la lancia ci arriva. */
+  private drawDistance(g: CanvasRenderingContext2D, a: Aim): void {
+    const x0 = W / 2 - 160;
+    const y0 = 96;
+    const w = 320;
+    const left = Math.max(0, a.target.d - this.d);
+    const px = (m: number) => x0 + w * (1 - Math.min(AIM_WINDOW, m) / AIM_WINDOW);
+    const inZone = left <= a.zone;
+    g.save();
+    g.fillStyle = 'rgba(25,16,8,0.75)';
+    g.beginPath();
+    g.roundRect(x0 - 6, y0 - 6, w + 12, 24, 8);
+    g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.18)';
+    g.fillRect(x0, y0, w, 12);
+    g.fillStyle = inZone ? '#4caf50' : 'rgba(76,175,80,0.55)';
+    g.fillRect(px(a.zone), y0, x0 + w - px(a.zone), 12);
+    const mx = px(left);
+    g.fillStyle = '#fff';
+    g.beginPath();
+    g.moveTo(mx, y0 + 14);
+    g.lineTo(mx - 6, y0 + 22);
+    g.lineTo(mx + 6, y0 + 22);
+    g.fill();
+    g.fillRect(mx - 1.5, y0 - 2, 3, 16);
+    g.restore();
+    text(g, inZone ? 'ORA!' : `${left.toFixed(1)} m`, x0 + w + 14, y0 + 11, 15, { color: inZone ? '#7dff8a' : '#fff', weight: 'bold', font: SANS, shadow: true });
+  }
+
+  private drawHud(g: CanvasRenderingContext2D): void {
+    hudBar(g);
+    drawShield(g, 24, 23, 26, this.rione);
+    text(g, this.rione.name, 46, 30, 19, { color: '#fff', weight: 'bold' });
+    text(g, this.provaLabel, W / 2 - 40, 30, 17, { color: COL.gold, align: 'center', weight: 'bold' });
+    const t = this.d < 0 ? 0 : this.time;
+    text(g, t.toFixed(1), W - 72, 32, 28, { color: t > this.std ? '#ff7a7a' : '#ffffff', align: 'right', weight: 'bold', font: SANS });
+    text(g, `s / ${this.std}`, W - 14, 32, 14, { color: '#cbb994', align: 'right', font: SANS });
+    if (this.kind === 'anelli') {
+      text(g, `GIRO ${this.d < L ? 1 : 2}/2`, 182, 30, 15, { color: '#cbb994', font: SANS });
+      RING_SPECS.forEach((spec, i) => {
+        const x = 640 + i * 38;
+        const tg = this.targets[i];
+        g.lineWidth = 3;
+        g.strokeStyle = !tg.resolved ? '#9c8f78' : this.rings[i] ? '#7dff8a' : '#ff6b6b';
+        g.beginPath();
+        g.arc(x, 23, 6 + spec.diamCm - 5, 0, Math.PI * 2);
+        g.stroke();
+      });
+    } else {
+      text(g, this.targets[0].resolved ? `Saracino: ${this.sarPoints}` : 'Saracino: —', 690, 30, 17, { color: '#fff', align: 'center', weight: 'bold', font: SANS });
+    }
+    drawFlagCount(g, this.flagsHit, 66, 76, `−${this.flagsHit * 10}`);
+    this.drawMiniMap(g);
+    drawWind(g, this.cond, W - 150, 124, SANS);
+    if (this.phase === 'done') return;
+    if (this.sprint && this.phase === 'run') {
+      g.globalAlpha = 0.7 + 0.3 * Math.sin(this.clock * 8);
+      text(g, 'VOLATA! Tieni W', W / 2, 120, 26, { color: COL.gold, align: 'center', weight: 'bold', shadow: true, font: SANS });
+      g.globalAlpha = 1;
+    }
+    this.drawGauge(g);
+    if (!input.touchUI && (this.phase === 'run' || this.phase === 'intro')) {
+      text(g, 'W sprona · S frena · A/D sterza · al bersaglio: tasto destro mira, sinistro colpisce', W / 2, 526, 15, { color: '#fff', align: 'center', weight: 'bold', shadow: true, font: SANS });
+    }
+    const s = this.sAt(this.d);
+    const inCurve = trackPos(s, 0).curve;
+    if (this.phase === 'run' && !this.sprint && this.v > this.vcurve + 0.3 && (inCurve || distToCurve(s) < 20)) {
+      g.globalAlpha = 0.65 + 0.35 * Math.sin(this.clock * 12);
+      text(g, inCurve ? 'TROPPO VELOCE!' : 'CURVA! Rallenta', W / 2, 120, 28, { color: '#ff4b4b', align: 'center', weight: 'bold', shadow: true, font: SANS });
+      g.globalAlpha = 1;
+    }
+  }
+
+  private drawMiniMap(g: CanvasRenderingContext2D): void {
+    const x0 = W - 150;
+    const y0 = 56;
+    g.save();
+    g.fillStyle = 'rgba(25,16,8,0.6)';
+    g.beginPath();
+    g.roundRect(x0, y0, 140, 62, 8);
+    g.fill();
+    // riuso del disegno 2D dello stadio, in scala
+    g.translate(x0 + 70, y0 + 31);
+    g.scale(1.15, 1.15);
+    g.translate(-480 * 0.2, -305 * 0.2);
+    g.scale(0.2, 0.2);
+    g.strokeStyle = 'rgba(255,255,255,0.8)';
+    g.lineWidth = 8;
+    stadiumPath(g, R);
+    g.stroke();
+    const p = { x: this.px, z: this.pz };
+    g.fillStyle = this.rione.primary;
+    g.strokeStyle = '#fff';
+    g.lineWidth = 6;
+    g.beginPath();
+    g.arc(480 + p.x * 5, 305 + p.z * 5, 22, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.restore();
+  }
+
+  private drawGauge(g: CanvasRenderingContext2D): void {
+    const cx = input.touchUI ? 480 : 92;
+    const cy = 522;
+    const r = 46;
+    const top = VMAX * 1.06;
+    const ang = (v: number) => Math.PI + (v / top) * Math.PI;
+    g.save();
+    g.fillStyle = 'rgba(25,16,8,0.75)';
+    g.beginPath();
+    g.arc(cx, cy, r + 10, Math.PI, 0);
+    g.fill();
+    g.lineWidth = 8;
+    g.strokeStyle = '#4caf50';
+    g.beginPath();
+    g.arc(cx, cy, r, Math.PI, ang(this.vcurve));
+    g.stroke();
+    g.strokeStyle = '#e53935';
+    g.beginPath();
+    g.arc(cx, cy, r, ang(this.vcurve), 0);
+    g.stroke();
+    const a = ang(this.v);
+    g.strokeStyle = '#fff';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(cx, cy);
+    g.lineTo(cx + Math.cos(a) * (r - 2), cy + Math.sin(a) * (r - 2));
+    g.stroke();
+    text(g, `${Math.round(this.v * 3.6)} km/h`, cx, cy - 14, 13, { color: '#fff', align: 'center', weight: 'bold', font: SANS });
+    // fiato del cavallo
+    const fy = cy - r - 30;
+    g.fillStyle = 'rgba(25,16,8,0.75)';
+    g.beginPath();
+    g.roundRect(cx - 56, fy - 4, 112, 18, 6);
+    g.fill();
+    const st = this.stamina.value;
+    g.fillStyle = st < 0.35 ? '#e53935' : st < 0.6 ? '#f2c40c' : '#4caf50';
+    g.fillRect(cx - 52, fy, 104 * st, 10);
+    text(g, st < 0.35 ? 'Fiato · STANCO' : `Fiato · ${this.horse.name}`, cx, fy + 9, 10, { color: '#fff', align: 'center', weight: 'bold', font: SANS, shadow: true });
+    g.restore();
+  }
+
+  /** Prima del via: conto alla rovescia dei 30 secondi e, all'inizio, il titolo e la scheda del cavallo. */
+  private drawIntro(g: CanvasRenderingContext2D): void {
+    const left = Math.max(0, PRE_TIME - this.preT);
+    const urgent = left <= 5;
+    g.save();
+    g.fillStyle = 'rgba(12,8,5,0.75)';
+    g.beginPath();
+    g.roundRect(W / 2 - 100, 54, 200, 58, 10);
+    g.fill();
+    g.strokeStyle = urgent ? '#ff6b6b' : 'rgba(226,184,74,0.8)';
+    g.lineWidth = 1.5;
+    g.stroke();
+    g.restore();
+    text(g, `0:${String(Math.ceil(left)).padStart(2, '0')}`, W / 2, 96, 36, { color: urgent ? '#ff7676' : COL.gold, align: 'center', weight: '700', font: SANS });
+    text(g, 'IL TEMPO PARTE QUANDO SUPERI LA LINEA DEL SARACINO', W / 2, 132, 14, { color: '#fff', align: 'center', weight: '700', font: SANS, spacing: 1.5, shadow: true });
+    if (this.preT < 6) {
+      g.save();
+      g.globalAlpha = Math.min(1, (6 - this.preT) * 1.5);
+      text(g, this.kind === 'anelli' ? 'Corsa degli Anelli' : 'Corsa del Saracino', W / 2, 190, 40, { color: COL.parchment, align: 'center', weight: 'bold', shadow: true });
+      text(g, this.kind === 'anelli'
+        ? '2 giri · i tre anelli si prendono tutti al 1° giro · il 2° giro è solo velocità'
+        : '1 giro · colpisci il disco: il bordo esterno vale 60', W / 2, 222, 18, { color: '#fff', align: 'center', shadow: true, font: SANS });
+      text(g, 'Prendi la rincorsa: S per indietreggiare, W per partire · muoversi troppo consuma il fiato', W / 2, 248, 15, { color: COL.gold, align: 'center', shadow: true, font: SANS });
+      drawHorseCard(g, this.horse, W / 2 - 150, 372);
+      g.restore();
+    }
+  }
+
+  private drawResult(g: CanvasRenderingContext2D): void {
+    const r = this.result!;
+    const s = scoreRun(r);
+    parchment(g, 270, 90, 420, 380);
+    drawShield(g, 320, 140, 46, this.rione);
+    text(g, this.rione.name, 355, 135, 26, { weight: 'bold' });
+    text(g, this.provaLabel, 355, 160, 16, { color: COL.goldDark });
+    const rows: [string, string][] = [];
+    if (s.dq) {
+      rows.push([`Squalifica: ${this.dq.toLowerCase()}`, '0']);
+      rows.push([`Tempo d'ufficio ${s.time} s`, signed(s.timeAdj)]);
+    } else {
+      if (r.kind === 'anelli') {
+        RING_SPECS.forEach((spec, i) => rows.push([`Anello ${spec.diamCm} cm`, r.rings[i] ? `+${spec.points}` : '—']));
+      } else {
+        rows.push(['Saracino', r.points ? `+${r.points}` : '0 (mancato)']);
+      }
+      const noBonus = s.timeAdj === 0 && s.time < this.std;
+      rows.push([`Tempo ${s.time.toFixed(1)} s · ${noBonus ? 'abbuono non valido' : `standard ${this.std} s`}`, signed(s.timeAdj)]);
+      if (s.flagPen) rows.push([`Bandierine abbattute: ${r.flags}${this.flagLog.length ? ` (${[...new Set(this.flagLog)].join(', ')})` : ''}`, `−${s.flagPen}`]);
+    }
+    rows.forEach(([a, b], i) => {
+      const y = 205 + i * 30;
+      text(g, a, 300, y, 18, { font: SANS });
+      text(g, b, 660, y, 18, { align: 'right', weight: 'bold', font: SANS });
+    });
+    const yt = 205 + rows.length * 30 + 10;
+    g.strokeStyle = COL.goldDark;
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(300, yt - 18);
+    g.lineTo(660, yt - 18);
+    g.stroke();
+    text(g, 'Totale tornata', 300, yt + 6, 22, { weight: 'bold' });
+    text(g, signed(s.total), 660, yt + 6, 30, { align: 'right', weight: 'bold', color: s.total >= 0 ? COL.good : COL.bad });
+    for (const b of this.buttons) drawButton(g, b);
+  }
+}
+
+export function signed(n: number): string {
+  return n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0';
+}
+
+/** Scheda del cavallo: nome, carattere e caratteristiche a barre. */
+export function drawHorseCard(g: CanvasRenderingContext2D, h: HorseStats, x: number, y: number): void {
+  g.save();
+  g.fillStyle = 'rgba(25,16,8,0.78)';
+  g.beginPath();
+  g.roundRect(x, y, 300, 128, 10);
+  g.fill();
+  text(g, `Cavallo: ${h.name}`, x + 14, y + 24, 17, { color: COL.gold, weight: 'bold', font: SANS });
+  text(g, h.trait, x + 286, y + 24, 13, { color: '#cbb994', align: 'right', font: SANS });
+  horseBars(h).forEach(([label, v], i) => {
+    const yy = y + 42 + i * 16;
+    text(g, label, x + 14, yy + 9, 12, { color: '#fff', font: SANS });
+    g.fillStyle = 'rgba(255,255,255,0.15)';
+    g.fillRect(x + 80, yy, 200, 10);
+    g.fillStyle = COL.gold;
+    g.fillRect(x + 80, yy, 200 * (v / 5), 10);
+  });
+  g.restore();
+}
