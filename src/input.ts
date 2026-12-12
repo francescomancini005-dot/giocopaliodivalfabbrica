@@ -1,4 +1,5 @@
 // Stato dei comandi: tastiera (WASD / frecce) e pulsanti a schermo per il telefono.
+import { masterPad } from './gamepad';
 import { COL, SANS, text } from './ui';
 
 /** Stato di un controller: levetta sinistra, grilletti analogici, ○ e R1. */
@@ -24,11 +25,26 @@ export const input = {
   joyEnabled: false,
   /** Controller (PlayStation o simili): levetta sinistra, grilletti analogici, ○ e R1. */
   pad: { connected: false, lx: 0, ly: 0, l2: 0, r2: 0, circle: false, r1: false } as PadState,
-  /** Ogni controller collegato, in ordine (Scontro in 2: uno per giocatore). */
+  /** Ogni controller, per numero fisso (Scontro in 2: uno per giocatore); i doppioni risultano scollegati. */
   pads: [] as PadState[],
   /** true quando l'ultimo comando è arrivato dal controller (per mostrare i tasti giusti). */
   padActive: false,
+  /**
+   * Gioco in 2 a turno: durante la corsa conta solo il comando di chi è in sella
+   * (un controller, oppure una metà della tastiera). null = tutti i comandi.
+   */
+  only: null as number | 'wasd' | 'arrows' | null,
 };
+
+/** Tasti della tastiera che può usare chi è in sella adesso (tutti, se nessuno è "di turno"). */
+export function keyAllowed(code: string): boolean {
+  const o = input.only;
+  if (o === null) return true;
+  if (typeof o === 'number') return false;
+  const wasd = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'Space', 'ShiftLeft'];
+  const arrows = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'ShiftRight'];
+  return (o === 'wasd' ? wasd : arrows).includes(code) || !wasd.includes(code) && !arrows.includes(code);
+}
 
 const JOY_R = 62; // raggio del joystick (coordinate di gioco)
 
@@ -58,7 +74,7 @@ export function joyEnd(id: number): void {
 }
 
 export function key(...codes: string[]): boolean {
-  return codes.some((c) => input.keys.has(c));
+  return codes.some((c) => input.keys.has(c) && keyAllowed(c));
 }
 
 interface Circle {
@@ -262,7 +278,7 @@ export interface PlayerControls extends Controls {
 
 export function controlsFor(src: ControlSource): PlayerControls {
   if (typeof src === 'number') {
-    const p = input.pads[src];
+    const p = input.pads[masterPad(src)];
     if (!p) return { spur: false, brake: false, steer: 0, reach: false, aim: null };
     const aiming = p.l2 >= 0.3;
     return {
@@ -281,6 +297,12 @@ export function controlsFor(src: ControlSource): PlayerControls {
     reach: key(reach),
     aim: null,
   };
+}
+
+/** Due comandi sono lo stesso? (un controller e la sua copia contano come uno) */
+export function sameSource(a: ControlSource, b: ControlSource): boolean {
+  if (typeof a === 'number' && typeof b === 'number') return masterPad(a) === masterPad(b);
+  return a === b;
 }
 
 /** Il tasto "azione" (entra in gabbia, colpisci) della metà tastiera. */

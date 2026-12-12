@@ -3,9 +3,9 @@ import { Sfx } from './audio';
 import { assets, loadHeavyAssets } from './assets';
 import { MOBILE, PostFX, applySky, loadQuality, loadTimeOfDay, markRisky, markSafe, saveQuality, saveTimeOfDay, setNotice, type Quality, type TimeOfDay } from './three/graphics';
 import { horseSettings } from './three/rider';
-import { pollPad, type PadButton, type PadPress } from './gamepad';
+import { masterPad, padLabel, pollPad, takeDisconnects, type PadButton, type PadPress } from './gamepad';
 import { getAimView, setAimView } from './three/eyecam';
-import { input, joyEnd, joyMove, joyStart } from './input';
+import { input, joyEnd, joyMove, joyStart, keyAllowed, type ControlSource } from './input';
 import { World } from './three/world';
 import type { Tournament } from './tournament';
 import type { RioneId } from './rules';
@@ -178,7 +178,7 @@ export class Game {
         this.togglePause();
         return;
       }
-      if (ACTION_KEYS.has(e.code)) this.press(-1, -1);
+      if (ACTION_KEYS.has(e.code) && (this.paused || keyAllowed(e.code))) this.press(-1, -1);
     });
     window.addEventListener('keyup', (e) => {
       input.keys.delete(e.code);
@@ -341,6 +341,13 @@ export class Game {
   inPalio = false;
   /** Gioco in 2: il rione del giocatore 2 (null = si gioca da soli). Resta scelto tornando al menu. */
   player2: RioneId | null = null;
+  /**
+   * Chi usa cosa (scelto nella schermata dei giocatori): [Giocatore 1, Giocatore 2].
+   * Un numero = quel controller; 'wasd' / 'arrows' = metà tastiera; null = qualsiasi comando (gioco da soli).
+   */
+  controls: (ControlSource | null)[] = [null, null];
+  /** Avviso mostrato nel menu di pausa (es. controller scollegato). */
+  private pauseNotice = '';
   /** Come tornare al menu principale (lo imposta main.ts). */
   menuFactory: (() => Scene) | null = null;
   private static readonly PAUSE_BTN = { x: 12, y: 58, w: 44, h: 36 };
@@ -349,6 +356,7 @@ export class Game {
   togglePause(): void {
     if (!this.scene.racing) return;
     this.paused = !this.paused;
+    this.pauseNotice = '';
     input.keys.clear();
     input.mouseAim = false;
     if (this.paused) this.buildPauseMenu();
@@ -408,6 +416,26 @@ export class Game {
     ornament(g, W / 2, 168, 260);
     for (const b of this.pauseButtons) drawButton(g, b);
     if (this.inPalio) text(g, 'Uscendo, il Palio in corso andrà perso', W / 2, 100 + h - 18, 12, { color: COL.dim, align: 'center', font: SANS });
+    if (this.pauseNotice) {
+      g.fillStyle = 'rgba(120,20,20,0.92)';
+      g.beginPath();
+      g.roundRect(W / 2 - 280, 52, 560, 36, 8);
+      g.fill();
+      text(g, this.pauseNotice, W / 2, 75, 15, { color: '#fff', align: 'center', font: SANS, weight: '700' });
+    }
+  }
+
+  /**
+   * Un controller si è scollegato: se era in uso durante una corsa, si va in pausa
+   * (così nessuno perde la prova mentre lo ricollega).
+   */
+  private onPadsLost(lost: number[]): void {
+    const assigned = this.controls.filter((c): c is number => typeof c === 'number').map(masterPad);
+    const relevant = lost.filter((n) => assigned.includes(n) || (assigned.length === 0 && input.padActive));
+    if (!relevant.length || !this.scene.racing) return;
+    const who = relevant.map((n) => padLabel(n)).join(' e ');
+    if (!this.paused) this.togglePause();
+    this.pauseNotice = `${who} scollegato: ricollegalo, poi premi Riprendi`;
   }
 
   /** Pulsante ❚❚ in alto a sinistra durante la corsa. */
@@ -480,6 +508,9 @@ export class Game {
   /** Tasti del controller appena premuti: pausa, menu (croce + ✕), colpo (□). */
   private handlePad(pressed: PadPress[]): void {
     for (const { k, pad } of pressed) {
+      // a turno: durante la corsa i tasti degli altri controller non contano (la pausa sì, per tutti)
+      const o = input.only;
+      if (o !== null && !this.paused && k !== 'options' && (typeof o !== 'number' || masterPad(o) !== masterPad(pad))) continue;
       if (!this.paused && k !== 'options' && this.scene.padPress?.(k, pad)) continue;
       if (k === 'options') {
         this.togglePause();
@@ -525,7 +556,18 @@ export class Game {
     }
   }
 
+  /**
+   * Chi è in sella adesso: nel gioco in 2 a turno contano solo i suoi comandi.
+   * null (o gioco da soli) = tutti i comandi.
+   */
+  focusPlayer(id: RioneId | null): void {
+    const i = id && this.tournament ? this.tournament.players.indexOf(id) : -1;
+    input.only = i >= 0 && this.tournament!.players.length > 1 ? this.controls[i] ?? null : null;
+  }
+
   go(scene: Scene): void {
+    // ogni schermata riparte con tutti i comandi; la corsa a turno sceglie poi chi guida
+    if (!scene.racing) input.only = null;
     this.scene = scene;
     this.paused = false;
     this.fade = 0.35;
@@ -575,6 +617,8 @@ export class Game {
     if (before < 8 && this.sceneT >= 8) markSafe();
     // in pausa il tempo di gioco si ferma (la scena resta disegnata sotto il menu)
     this.handlePad(pollPad());
+    const lost = takeDisconnects();
+    if (lost.length) this.onPadsLost(lost);
     if (!this.paused) this.scene.update(dt);
     // brusio del pubblico: più forte in gara e quando si esulta
     if (this.world) this.sfx.ambience(this.paused ? 0.1 : (this.scene.racing ? 0.45 : 0.2) + this.world.cheerLevel * 0.7);

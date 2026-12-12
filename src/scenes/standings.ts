@@ -1,7 +1,7 @@
 // Tabellone dopo ogni prova; dopo la quarta decide chi va allo Scontro Diretto.
 import { simulateFinalProva } from '../ai';
 import type { Game, Scene } from '../game';
-import { HORSES } from '../horses';
+import { horseOf } from '../horses';
 import { RIONI } from '../rioni';
 import { scoreRun, type RioneId } from '../rules';
 import { PROVE, isHuman, playerTag, shuffle, standings, type Tournament } from '../tournament';
@@ -118,7 +118,7 @@ function simulateFinal(t: Tournament, a: RioneId, b: RioneId): RioneId[] {
   let wa = 0;
   let wb = 0;
   while (wa < 2 && wb < 2) {
-    if (simulateFinalProva(t.skill[a], t.skill[b], HORSES[a], HORSES[b])) {
+    if (simulateFinalProva(t.skill[a], t.skill[b], horseOf(a), horseOf(b))) {
       wa++;
       winners.push(a);
     } else {

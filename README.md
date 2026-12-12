@@ -4,9 +4,11 @@ Gioco amatoriale (non ufficiale) del Palio di Valfabbrica fatto dagli amici del 
 Si gioca dal browser, su telefono (in orizzontale) o computer.
 
 ## Come si gioca
-Gioco in 3D con la telecamera alle spalle del cavaliere. Tutto parte da un solo link: nel menu scegli il rione e poi
+Gioco in 3D con la telecamera alle spalle del cavaliere. Tutto parte da un solo link: nel menu scegli cosa giocare
 - **Palio completo**: le quattro prove di qualificazione e lo Scontro Diretto, una dopo l'altra;
-- **Allenamento** su una sola prova: Anelli, Saracino o Scontro Diretto (non conta per l'albo d'oro).
+- **Allenamento** su una sola prova: Anelli, Saracino o Scontro Diretto (non conta per l'albo d'oro);
+
+poi, nella schermata **Giocatori**, ognuno sceglie il **rione** e uno dei **due cavalli** del rione.
 
 | Tastiera | Telefono | Azione |
 |---|---|---|
@@ -26,7 +28,10 @@ Gioco in 3D con la telecamera alle spalle del cavaliere. Tutto parte da un solo 
 - Segui le **frecce dorate** a terra: portano la lancia all'altezza giusta del bersaglio.
 - Troppo veloce in curva il cavallo si allarga verso la staccionata; se tagli la curva abbatti le bandierine (−10). Uscire di pista = squalifica.
 - Vicino al bersaglio il gioco va al rallentatore. Il mirino segue il **ritmo del galoppo**: quando diventa **verde** il cavallo è "in volo" e il braccio è fermo, è il momento giusto. La **barra della distanza** mostra quando la lancia arriva al bersaglio (zona verde, "ORA!").
-- **Cavalli dei rioni**: Saetta (Pedicino) velocissimo ma nervoso in mira, Quercia (Badia) calmo e resistente, Tramontana (Osteria) scattante e agile in curva. Sono equilibrati: nessuno è il più forte. Spronare sempre consuma il **fiato**: da stanco il cavallo perde velocità e il mirino trema di più. Caratteristiche in `src/horses.ts`.
+- **Due cavalli per rione**, uno **calmo** e uno **inquieto**: Pedicino Saetta (inquieto) e Brezza (calmo), Badia Quercia (calmo) e Furia (inquieto), Osteria Tramontana (inquieto) e Roccia (calmo).
+  - **Calmo**: sgabbia forte (più spunto da fermo, dalla mossa e dopo una frenata), mira più ferma, più fiato, in gabbia si innervosisce piano; un po' meno velocità di punta.
+  - **Inquieto**: allunga forte (velocità di punta e volata un po' più alte), ma parte più piano, in gabbia si innervosisce in fretta (rischio impennata) e il mirino trema di più.
+  - Tarati con una simulazione del giro: negli Anelli l'inquieto guadagna circa mezzo secondo, nello Scontro il calmo arriva al bersaglio circa 0,4 s prima. I rioni del computer montano un cavallo a sorte; la scelta dei giocatori resta ricordata. Spronare sempre consuma il **fiato**: da stanco il cavallo perde velocità e il mirino trema di più. Caratteristiche in `src/horses.ts`.
 - **Palio di giorno o di sera** (pulsante nel menu): di sera il campo è illuminato dai fari.
 - **Partenza dalla mossa (Anelli e Saracino)**: si parte nella curva davanti al settore del Pedicino. Prima della **linea della mossa** il cavallo va dove vuoi ma solo al passo o al trotto (S per indietreggiare); passata la linea nel verso di corsa può galoppare. Il tempo parte alla linea del Saracino, dopo circa 80 m di rincorsa. Hai 30 secondi per passare la mossa, poi il cavallo è libero e il tempo parte comunque.
 - **Persone in campo**: il giudice di gara vestito di nero (alza la bandiera quando si è pronti, la abbassa al via), il maestro d'armi e un collaboratore del rione in gara; nello Scontro Diretto ci sono quelli di entrambi i rioni, vicino alle gabbie.
@@ -55,12 +60,12 @@ Gioco in 3D con la telecamera alle spalle del cavaliere. Tutto parte da un solo 
 - I primi due rioni vanno allo **Scontro Diretto**: escono dalle gabbie in diagonale verso l'esterno, fanno ognuno il giro della propria metà del campo (in senso orario) e tornano al centro con il bersaglio sulla **destra**: si colpisce a destra, senza incrociare, e le traiettorie non si incrociano mai. Chi colpisce per primo vince la prova; colpo contemporaneo o bersaglio mancato da entrambi = 0 a 0 e si ripete. Vince chi arriva a 2.
 
 ## Gioco in 2
-Nel menu, in alto a destra, **Giocatori: 2** (solo sul computer: sul telefono si gioca da soli). Prima sceglie il rione il Giocatore 1, poi il Giocatore 2 (non può prendere quello del Giocatore 1): si tocca un drappo, oppure con il controller ◀ ▶ si passa da un drappo all'altro e ✕ conferma (△ cambia chi sceglie, ○ torna indietro). Poi compare **"Cosa giocate?"**:
+Nel menu, in alto a destra, **Giocatori: 2** (solo sul computer: sul telefono si gioca da soli), poi si sceglie cosa giocare. Nella schermata **Giocatori** ognuno entra premendo il **suo** tasto: ✕ sul proprio controller, oppure Spazio (tastiera W A S D) o Invio (tastiera con le frecce). Il primo che preme è il Giocatore 1, il secondo il Giocatore 2 ("Assegna in automatico" fa da sé). Da lì ognuno comanda solo il suo riquadro: ◀ ▶ cambia rione, ✕ conferma, poi ◀ ▶ sceglie il cavallo e ✕ conferma (○ torna indietro). Un rione confermato non può prenderlo l'altro. Quando siete pronti tutti e due si parte, e **ognuno tiene il suo comando per tutta la partita**:
 - **Palio completo**: il terzo rione lo guida il computer, i giocatori corrono a turno la propria tornata ("Giocatore 2 · Osteria: in sella!") e la classifica segna G1 e G2. Allo Scontro Diretto vanno i primi due, come nel regolamento: se ci arrivate **entrambi** lo schermo si divide in verticale (a sinistra il Giocatore 1, a destra il Giocatore 2, ognuno con la sua visuale, la sua mira e la sua lente MIRA); se ci arriva uno solo, corre contro il computer e l'altro guarda.
 - **Allenamento in 2 · Anelli o Saracino**: si corre a turno, prima il Giocatore 1 poi il Giocatore 2, e alla fine il confronto (punti, a pari punti vince il tempo più basso) con "Rivincita".
 - **Allenamento in 2 · Scontro**: a schermo diviso.
 
-**Chi usa cosa** (Scontro in 2): prima del via compare un riquadro e il tempo resta fermo finché ognuno non preme il suo tasto: ✕ sul proprio controller, oppure Spazio (tastiera W A S D) o Invio (tastiera con le frecce). Il primo che preme è il Giocatore 1, il secondo il Giocatore 2; vale per tutto lo Scontro. "Assegna in automatico" fa come prima:
+**Chi usa cosa**: si decide nella schermata Giocatori, quindi lo Scontro parte subito con i comandi giusti. Nelle prove a turno conta **solo il comando di chi è in sella** (il controller dell'altro non può disturbare; la pausa con OPTIONS vale per tutti). Il riquadro "Chi usa cosa?" nello Scontro compare solo se non c'è stata la scelta (es. scorciatoie di prova). "Assegna in automatico":
 - **due controller**: uno per giocatore (✕ entra in gabbia, R2 sprona, levetta gira, L2 + levetta mira, □ colpisce, R1 allunga);
 - **un controller**: il Giocatore 1 usa la tastiera (W A S D, Spazio, E), il Giocatore 2 il controller;
 - **nessun controller**: Giocatore 1 con W A S D · Spazio (gabbia e colpo) · E (allunga), Giocatore 2 con le frecce · Invio · Shift destro.
@@ -72,7 +77,12 @@ Mentre uno mira, solo il suo tempo scorre al rallentatore: il verdetto confronta
 **Fluidità**: il pubblico è fatto di persone più leggere (circa 110 triangoli invece di 324) divise in 16 spicchi, e si disegnano solo quelli inquadrati; le gabbie sono unite in pochi pezzi. In corsa la scena è passata da circa 766 mila a 295 mila triangoli, nello schermo diviso da 1,6 milioni a meno di 500 mila. Nel menu di pausa "Contatore FPS" mostra i fotogrammi al secondo.
 
 ## Con il controller PlayStation (PC)
-Collega il controller (PS4 o PS5, con il cavo o in Bluetooth) e apri il gioco: in alto a sinistra nel menu compare "Controller collegato". Meglio con Chrome o Edge.
+Collega il controller (PS4 o PS5, con il cavo o in Bluetooth) e apri il gioco: in alto a sinistra nel menu compare "Controller collegato". Meglio con Chrome o Edge. Il browser vede un controller solo dopo che ci si preme un tasto.
+
+- **Numero fisso**: ogni controller tiene il suo numero; se si scollega (il Bluetooth che si addormenta) e torna, riprende lo stesso, e gli altri non cambiano.
+- **Doppioni**: su Windows con Steam o DS4Windows aperti lo stesso controller compare due volte (il PlayStation vero e una copia "Xbox"). Il gioco se ne accorge alla prima pressione (stesso tasto nello stesso istante) e lo conta una volta sola; prima, un solo ✕ registrava entrambi i giocatori sullo stesso controller.
+- **Scollegato in corsa**: il gioco va in pausa e dice quale controller ricollegare.
+- **Prova controller** (pulsante nel menu, o `?prova=controller`): mostra cosa vede il browser, tasto per tasto, e segnala i doppioni. Si esce con INVIO, con il clic o tenendo premuto OPTIONS.
 
 | Tasto | Cosa fa |
 |---|---|
@@ -106,9 +116,9 @@ npm run dev
 
 Poi apri http://localhost:5173. Per provarlo dal telefono, sulla stessa rete Wi‑Fi, apri l'indirizzo "Network" che compare nel terminale.
 
-Scorciatoie per provare una parte sola: `?prova=anelli`, `?prova=saracino`, `?prova=finale` (con `&da=200` si parte già avanti nella tornata).
+Scorciatoie per provare una parte sola: `?prova=anelli`, `?prova=saracino`, `?prova=finale` (con `&da=200` si parte già avanti nella tornata), `?prova=controller`.
 
-- `npm test` – controlla i calcoli dei punteggi
+- `npm test` – controlla i calcoli dei punteggi, i cavalli e il riconoscimento dei controller (`src/gamepad.test.ts`)
 - `npm run build` – crea la cartella `dist/` da mettere online (es. Netlify, GitHub Pages)
 
 ## Grafica
