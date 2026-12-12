@@ -8,7 +8,7 @@ import { clamp, gauss } from '../ai';
 import { AimFeel, drawAimFeel } from '../aimfeel';
 import { CALM, drawWind, groundFactor, windDrift, type Conditions } from '../conditions';
 import { diff } from '../difficulty';
-import { HORSES, Stamina, lapFactor, type HorseStats } from '../horses';
+import { Stamina, accelOf, horseOf, lapFactor, nervRate, type HorseStats } from '../horses';
 import { EV_RIVAL_THRUST, EV_THRUST, Playback, Recorder, lerp, type BaseFrame } from '../replay';
 import { drawAimLens } from '../aimlens';
 import { IMPACT_DUR, impactScale, impactView } from '../three/impactcam';
@@ -172,8 +172,9 @@ export class FinalScene implements Scene {
   constructor(private readonly game: Game, me: RioneId, rival: RioneId, private readonly practice = false) {
     this.me = RIONI[me];
     this.rival = RIONI[rival];
-    this.horse = HORSES[me];
-    this.rivalHorse = HORSES[rival];
+    game.focusPlayer(me); // gioco in 2: se allo Scontro ci arriva uno solo, guida solo lui
+    this.horse = horseOf(me);
+    this.rivalHorse = horseOf(rival);
     this.stamina = new Stamina(this.horse);
     this.cond = game.tournament?.cond ?? CALM;
     const gf = groundFactor(this.cond);
@@ -318,7 +319,7 @@ export class FinalScene implements Scene {
         mistakeD = -1;
       }
       if (mistakeT >= 0 && t - mistakeT < 1.4) vt *= 0.68;
-      if (v < vt) v = Math.min(vt, v + acc * dt);
+      if (v < vt) v = Math.min(vt, v + acc * (v < 0.8 * vtop ? h.start : 1) * dt);
       else v = Math.max(vt, v - 5.5 * dt);
       d += v * dt;
       t += dt;
@@ -466,7 +467,7 @@ export class FinalScene implements Scene {
       }
     }
     // in gabbia il cavallo si innervosisce (più in fretta se è nervoso di carattere)
-    if (this.inCage) this.nerv = Math.min(1, this.nerv + (dt * this.horse.calm) / NERV_TIME);
+    if (this.inCage) this.nerv = Math.min(1, this.nerv + (dt * nervRate(this.horse)) / NERV_TIME);
     // il rivale
     const r = this.rv;
     if (this.inCage) r.sinceMe += dt;
@@ -486,7 +487,7 @@ export class FinalScene implements Scene {
         if (!this.inCage) this.say(`${this.rival.name} è entrato in gabbia`);
       }
     }
-    if (r.in) r.nerv = Math.min(1, r.nerv + (dt * this.rivalHorse.calm) / NERV_TIME);
+    if (r.in) r.nerv = Math.min(1, r.nerv + (dt * nervRate(this.rivalHorse)) / NERV_TIME);
     // scalpitio in gabbia quando il cavallo è nervoso
     const fidget = (n: number, ph: number) => (n > 0.45 ? Math.max(0, Math.sin(this.clock * 2.6 + ph)) ** 10 * (n - 0.45) * 1.2 : 0);
     this.meRider.rear = this.inCage ? fidget(this.nerv, 0) : 0;
@@ -818,7 +819,7 @@ export class FinalScene implements Scene {
     if (this.dq) {
       this.v = Math.max(0, this.v - (this.meRider.fallen ? 7 : 6) * gdt);
     } else if (control) {
-      if (c.spur) this.v = Math.min(vmax, this.v + ACC * this.horse.acc * (1 - 0.3 * this.stamina.tired) * gdt);
+      if (c.spur) this.v = Math.min(vmax, this.v + ACC * accelOf(this.horse, this.v, this.vmax) * (1 - 0.3 * this.stamina.tired) * gdt);
       else if (this.v > vmax) this.v = Math.max(vmax, this.v - 2.6 * gdt);
       else if (c.brake) this.v = Math.max(VBRAKE, this.v - 5 * gdt);
       else if (this.v > VCRUISE) this.v = Math.max(VCRUISE, this.v - 2.6 * gdt);

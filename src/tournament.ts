@@ -1,5 +1,6 @@
 import { randomSkill } from './ai';
 import { randomConditions, type Conditions } from './conditions';
+import { randomizeComputerHorses } from './horses';
 import { RIONE_IDS } from './rioni';
 import { scoreRun, type RioneId, type RunResult } from './rules';
 
@@ -42,6 +43,7 @@ export function newTournament(player: RioneId, player2: RioneId | null = null): 
     skill[id] = randomSkill();
   }
   const players = player2 && player2 !== player ? [player, player2] : [player];
+  randomizeComputerHorses(players);
   return { player, players, prova: 0, order: shuffle(RIONE_IDS), turn: 0, results, skill, cond: randomConditions() };
 }
 

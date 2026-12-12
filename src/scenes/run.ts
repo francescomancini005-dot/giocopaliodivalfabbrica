@@ -6,7 +6,7 @@ import { CALM, drawWind, groundFactor, windDrift, type Conditions } from '../con
 import { diff } from '../difficulty';
 import { drawSaracinoDisk } from '../diskdraw';
 import type { Game, Scene } from '../game';
-import { HORSES, Stamina, horseBars, type HorseStats } from '../horses';
+import { Stamina, accelOf, horseBars, horseOf, type HorseStats } from '../horses';
 import { EV_CHEER, EV_HIT, EV_THRUST, Playback, Recorder, lerp, type BaseFrame } from '../replay';
 import { hint } from '../gamepad';
 import { drawTouchControls, input, isShotTap, readControls } from '../input';
@@ -202,7 +202,8 @@ export class RunScene implements Scene {
     private readonly onDone: (r: RunResult) => void,
   ) {
     this.rione = RIONI[rioneId];
-    this.horse = HORSES[rioneId];
+    game.focusPlayer(rioneId); // gioco in 2 a turno: guida solo chi è in sella
+    this.horse = horseOf(rioneId);
     this.stamina = new Stamina(this.horse);
     this.cond = game.tournament?.cond ?? CALM;
     const gf = groundFactor(this.cond);
@@ -464,7 +465,7 @@ export class RunScene implements Scene {
     this.sprint = control && this.d > this.totalDist - (this.kind === 'anelli' ? 90 : 70) && this.d < this.totalDist && this.stamina.value > 0.12;
     // la rincorsa dalla mossa al Saracino stanca poco (un terzo)
     if (this.phase !== 'done') this.stamina.update(gdt, control && c.spur && this.v > VCRUISE - 0.5, this.sprint ? 2 : this.lineCrossed ? 1 : 0.33);
-    const vmax = this.vmax * (1 - 0.07 * this.stamina.tired) * (this.sprint ? 1.06 : 1) * (this.fallen ? 0 : 1) * (this.stumbleT > 0 ? 0.8 : 1);
+    const vmax = this.vmax * (1 - 0.07 * this.stamina.tired) * (this.sprint ? 1.06 * this.horse.sprint : 1) * (this.fallen ? 0 : 1) * (this.stumbleT > 0 ? 0.8 : 1);
     if (control && c.spur && this.stamina.tired > 0.3) {
       this.snortT -= gdt;
       if (this.snortT <= 0) {
@@ -490,7 +491,7 @@ export class RunScene implements Scene {
         // dietro la linea: senza W il cavallo si ferma; con S indietreggia al passo per prendere la rincorsa
         if (c.brake) this.v = Math.max(-1.6, this.v - 4 * gdt);
         else this.v = this.v > 0 ? Math.max(0, this.v - 3 * gdt) : Math.min(0, this.v + 3 * gdt);
-      } else if (c.spur) this.v = Math.min(vmax, this.v + ACC * this.horse.acc * (1 - 0.3 * this.stamina.tired) * gdt);
+      } else if (c.spur) this.v = Math.min(vmax, this.v + ACC * accelOf(this.horse, this.v, this.vmax) * (1 - 0.3 * this.stamina.tired) * gdt);
       else if (this.v > vmax) this.v = Math.max(vmax, this.v - DEC * gdt);
       else if (c.brake) this.v = Math.max(VBRAKE, this.v - BRAKE * gdt);
       else if (this.v > VCRUISE) this.v = Math.max(VCRUISE, this.v - DEC * gdt);
@@ -1509,9 +1510,10 @@ export function drawHorseCard(g: CanvasRenderingContext2D, h: HorseStats, x: num
   g.roundRect(x, y, 300, 128, 10);
   g.fill();
   text(g, `Cavallo: ${h.name}`, x + 14, y + 24, 17, { color: COL.gold, weight: 'bold', font: SANS });
-  text(g, h.trait, x + 286, y + 24, 13, { color: '#cbb994', align: 'right', font: SANS });
+  text(g, h.temperament === 'calmo' ? 'CALMO' : 'INQUIETO', x + 286, y + 24, 12, { color: h.temperament === 'calmo' ? COL.good : '#ffb38a', align: 'right', font: SANS, weight: '800', spacing: 1 });
+  text(g, h.trait.replace(/^[^:]*:\s*/, ''), x + 14, y + 44, 13, { color: '#cbb994', font: SANS });
   horseBars(h).forEach(([label, v], i) => {
-    const yy = y + 42 + i * 16;
+    const yy = y + 56 + i * 16;
     text(g, label, x + 14, yy + 9, 12, { color: '#fff', font: SANS });
     g.fillStyle = 'rgba(255,255,255,0.15)';
     g.fillRect(x + 80, yy, 200, 10);

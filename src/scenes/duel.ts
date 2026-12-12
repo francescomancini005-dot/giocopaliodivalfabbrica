@@ -14,9 +14,9 @@ import { CALM, groundFactor, windDrift, type Conditions } from '../conditions';
 import { diff } from '../difficulty';
 import { DIAG, FINAL_LEN, FINAL_PATH, LANE_HALF, RAIL_HALF, finalPoint, finalProject } from '../finalpath';
 import type { Game, Scene, SplitView } from '../game';
-import type { PadButton } from '../gamepad';
-import { HORSES, Stamina, type HorseStats } from '../horses';
-import { actionKeyFor, controlsFor, input, key, type ControlSource } from '../input';
+import { livePads, masterPad, padLabel, type PadButton } from '../gamepad';
+import { Stamina, accelOf, horseOf, nervRate, type HorseStats } from '../horses';
+import { actionKeyFor, controlsFor, key, sameSource, type ControlSource } from '../input';
 import { RIONI, type Rione } from '../rioni';
 import type { RioneId } from '../rules';
 import { IMPACT_DUR, impactScale, impactView } from '../three/impactcam';
@@ -138,7 +138,7 @@ class Pilot {
     cond: Conditions,
   ) {
     this.rione = RIONI[id];
-    this.horse = HORSES[id];
+    this.horse = horseOf(id);
     this.stamina = new Stamina(this.horse);
     const gf = groundFactor(cond);
     this.vmax = VMAX * this.horse.vmax * gf.vmax;
@@ -197,6 +197,7 @@ export class DuelScene implements Scene {
   /** a = Giocatore 1 (percorso normale), b = Giocatore 2 (percorso speculare). */
   constructor(private readonly game: Game, a: RioneId, b: RioneId, private readonly practice = false) {
     this.cond = game.tournament?.cond ?? CALM;
+    game.focusPlayer(null); // ognuno ha i suoi comandi (vedi "Chi usa cosa")
     this.pilots = [new Pilot(0, a, this.cond), new Pilot(1, b, this.cond)];
     this.wins = { [a]: 0, [b]: 0 };
     for (const p of this.pilots) game.world.scene.add(p.rider.root);
@@ -204,6 +205,14 @@ export class DuelScene implements Scene {
     game.world.setCrowdDensity(0.6);
     this.placePeople();
     this.resetProva();
+    // comandi già scelti nella schermata dei giocatori: niente "Chi usa cosa?"
+    const [ca, cb] = game.controls;
+    if (ca !== null && cb !== null && !sameSource(ca, cb)) {
+      this.claimed[0] = ca;
+      this.claimed[1] = cb;
+      this.setReady();
+      this.readyT = 0.5;
+    }
     game.warmUp();
     game.sfx.drumroll();
   }
@@ -243,7 +252,8 @@ export class DuelScene implements Scene {
   };
 
   private claim(src: ControlSource): void {
-    if (this.ready || this.claimed.includes(src)) return;
+    if (typeof src === 'number') src = masterPad(src);
+    if (this.ready || this.claimed.some((c) => c !== null && sameSource(c, src))) return;
     const i = this.claimed.indexOf(null);
     this.claimed[i] = src;
     this.game.sfx.beep(false);
@@ -273,7 +283,7 @@ export class DuelScene implements Scene {
 
   private srcName(s: ControlSource | null): string {
     if (s === null) return '';
-    if (typeof s === 'number') return `Controller ${s + 1}`;
+    if (typeof s === 'number') return padLabel(s);
     return s === 'wasd' ? 'Tastiera W A S D · Spazio' : 'Tastiera frecce · Invio';
   }
 
@@ -288,14 +298,15 @@ export class DuelScene implements Scene {
 
   /** In automatico: due controller, oppure un controller e la tastiera, oppure la tastiera divisa a metà. */
   private autoControls(): void {
-    const n = input.pads.length;
+    const live = livePads();
+    const n = live.length;
     const [a, b] = this.pilots;
     if (n >= 2) {
-      a.src = 0;
-      b.src = 1;
+      a.src = live[0];
+      b.src = live[1];
     } else if (n === 1) {
       a.src = 'wasd';
-      b.src = 0;
+      b.src = live[0];
     } else {
       a.src = 'wasd';
       b.src = 'arrows';
@@ -433,7 +444,7 @@ export class DuelScene implements Scene {
           if (!other.inCage) other.say(`${p.rione.name} è entrato in gabbia`);
         }
       }
-      if (p.inCage) p.nerv = Math.min(1, p.nerv + (dt * p.horse.calm) / NERV_TIME);
+      if (p.inCage) p.nerv = Math.min(1, p.nerv + (dt * nervRate(p.horse)) / NERV_TIME);
       p.rider.rear = p.inCage ? fidget(p.nerv, p.side * 2) : 0;
       if (p.inCage) this.game.world.stalls[p.side]?.bump(Math.min(0.6, cageFidget(this.clock, p.nerv, 0.4 + p.side * 1.7).bump));
       const k = p.rider.rear;
@@ -516,7 +527,7 @@ export class DuelScene implements Scene {
       if (k === 'cross') this.claim(pad);
       return k === 'cross' || k === 'square';
     }
-    const p = this.pilots.find((q) => q.src === pad);
+    const p = this.pilots.find((q) => typeof q.src === 'number' && masterPad(q.src) === masterPad(pad));
     if (!p) return k === 'cross' || k === 'square';
     if (k === 'cross' && this.phase === 'prestart') this.action(p);
     else if (k === 'square') this.action(p);
@@ -625,7 +636,7 @@ export class DuelScene implements Scene {
     if (p.dq) {
       p.v = Math.max(0, p.v - (p.rider.fallen ? 7 : 6) * gdt);
     } else if (control) {
-      if (c.spur) p.v = Math.min(vmax, p.v + ACC * p.horse.acc * (1 - 0.3 * p.stamina.tired) * gdt);
+      if (c.spur) p.v = Math.min(vmax, p.v + ACC * accelOf(p.horse, p.v, p.vmax) * (1 - 0.3 * p.stamina.tired) * gdt);
       else if (p.v > vmax) p.v = Math.max(vmax, p.v - 2.6 * gdt);
       else if (c.brake) p.v = Math.max(VBRAKE, p.v - 5 * gdt);
       else if (p.v > VCRUISE) p.v = Math.max(VCRUISE, p.v - 2.6 * gdt);
@@ -1153,7 +1164,7 @@ export class DuelScene implements Scene {
   }
 
   private sourceLabel(p: Pilot): string {
-    if (typeof p.src === 'number') return `Controller ${p.src + 1} · ✕ entra in gabbia`;
+    if (typeof p.src === 'number') return `${padLabel(p.src)} · ✕ entra in gabbia`;
     return p.src === 'wasd' ? 'Tastiera W A S D · SPAZIO entra in gabbia' : 'Tastiera frecce · INVIO entra in gabbia';
   }
 

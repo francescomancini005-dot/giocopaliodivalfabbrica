@@ -2,7 +2,7 @@
 import { simulateAnelli, simulateSaracino } from '../ai';
 import { describeConditions } from '../conditions';
 import type { Game, Scene } from '../game';
-import { HORSES } from '../horses';
+import { horseOf } from '../horses';
 import { RIONI } from '../rioni';
 import { RING_SPECS, scoreRun, type RunResult } from '../rules';
 import { PROVE, isHuman, playerTag, type Tournament } from '../tournament';
@@ -61,7 +61,7 @@ export class ProvaScene implements Scene {
       this.buttons = [{
         x: bx, y: 440, w: 300, h: 54, label: `Corre ${RIONI[id].name}`, primary: true,
         onClick: () => {
-          t.results[id][t.prova] = kind === 'anelli' ? simulateAnelli(t.skill[id], HORSES[id], t.cond) : simulateSaracino(t.skill[id], HORSES[id], t.cond);
+          t.results[id][t.prova] = kind === 'anelli' ? simulateAnelli(t.skill[id], horseOf(id), t.cond) : simulateSaracino(t.skill[id], horseOf(id), t.cond);
           this.flash = t.turn;
           this.flashT = 0;
           t.turn++;

@@ -54,7 +54,8 @@ export function simulateSaracino(skill: number, horse: HorseStats, cond: Conditi
 
 /** Una prova dello Scontro Diretto tra due cavalieri del computer: restituisce true se vince A. */
 export function simulateFinalProva(skillA: number, skillB: number, horseA: HorseStats, horseB: HorseStats): boolean {
-  const a = skillA + (lapFactor(horseA) - 1) * 0.8 + (1 - horseA.calm) * 0.2;
-  const b = skillB + (lapFactor(horseB) - 1) * 0.8 + (1 - horseB.calm) * 0.2;
+  // nello Scontro si parte da fermo dalla gabbia: lo spunto conta
+  const a = skillA + (lapFactor(horseA) - 1) * 0.8 + (horseA.start - 1) * 0.1 + (1 - horseA.calm) * 0.2;
+  const b = skillB + (lapFactor(horseB) - 1) * 0.8 + (horseB.start - 1) * 0.1 + (1 - horseB.calm) * 0.2;
   return Math.random() < clamp(0.5 + (a - b) * 1.5, 0.2, 0.8);
 }

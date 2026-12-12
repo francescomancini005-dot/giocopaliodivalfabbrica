@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { assets } from '../assets';
-import { HORSES } from '../horses';
+import { horseOf } from '../horses';
+import type { RioneId } from '../rules';
 import type { Rione } from '../rioni';
 import { pbr } from './graphics';
 import { buildHorseTack } from './tack';
@@ -868,17 +869,26 @@ export class Rider {
     return this.gaitPhase;
   }
 
-  /** Mantello del cavallo del rione (baio, sauro o morello). */
+  /** Materiali del mantello con il loro colore di partenza (per cambiare cavallo senza rifare il modello). */
+  private coatMats: { mat: THREE.MeshStandardMaterial; base: THREE.Color }[] = [];
+
+  /** Prepara il mantello del cavallo: materiali propri, poi il colore del cavallo scelto. */
   private tintCoat(model: THREE.Object3D): void {
-    const [r, g, b] = HORSES[this.rione.id].tint;
-    if (r === 1 && g === 1 && b === 1) return;
     model.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh || Array.isArray(m.material)) return;
       const mat = (m.material as THREE.MeshStandardMaterial).clone();
-      mat.color.multiply(new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace)); // valori pensati in sRGB
       m.material = mat;
+      this.coatMats.push({ mat, base: mat.color.clone() });
     });
+    this.applyCoat();
+  }
+
+  /** Colore del mantello del cavallo che monta ora il rione (baio, sauro, morello, grigio…). */
+  applyCoat(): void {
+    const [r, g, b] = horseOf(this.rione.id as RioneId).tint;
+    const t = new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace); // valori pensati in sRGB
+    for (const { mat, base } of this.coatMats) mat.color.copy(base).multiply(t);
   }
 
   /** Posizione nel mondo della punta della lancia. */
@@ -1489,6 +1499,7 @@ export function acquireRider(r: Rione): Rider {
   if (i >= 0) {
     const x = riderPool.splice(i, 1)[0];
     x.resetAll();
+    x.applyCoat(); // il rione può montare un altro cavallo rispetto all'ultima volta
     return x;
   }
   return new Rider(r);

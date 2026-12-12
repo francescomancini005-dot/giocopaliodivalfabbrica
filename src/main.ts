@@ -2,6 +2,7 @@ import { loadAssets } from './assets';
 import { Game, type Scene } from './game';
 import { FinalScene } from './scenes/final';
 import { RunScene } from './scenes/run';
+import { PadTestScene } from './scenes/padtest';
 import { TitleScene } from './scenes/title';
 import { newTournament } from './tournament';
 import { COL, H, SANS, W, ornament, text } from './ui';
@@ -61,9 +62,11 @@ Promise.all([loadFonts(), loadAssets((p) => (loading.progress = p), game.quality
   .then(() => {
     game.createWorld();
     game.menuFactory = () => new TitleScene(game);
-    // Scorciatoie per provare una parte sola: ?prova=anelli | ?prova=saracino | ?prova=finale
+    // Scorciatoie per provare una parte sola: ?prova=anelli | ?prova=saracino | ?prova=finale | ?prova=controller
     const prova = new URLSearchParams(location.search).get('prova');
-    if (prova) {
+    if (prova === 'controller') {
+      game.go(new PadTestScene(game, () => game.go(new TitleScene(game))));
+    } else if (prova) {
       game.tournament = newTournament('pedicino');
       const back = () => game.go(new TitleScene(game));
       if (prova === 'finale') game.go(new FinalScene(game, 'pedicino', 'badia'));
