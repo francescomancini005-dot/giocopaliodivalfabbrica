@@ -53,6 +53,8 @@ const ACTION_KEYS = new Set(['Space', 'Enter']);
 
 /** Sotto questa risoluzione non si scende (sotto lo 0,8 l'immagine diventa troppo impastata). */
 const PR_FLOOR = 0.8;
+/** Pixel disegnati al massimo in grafica Alta e Leggera (1920 × 1080). */
+const PIXEL_MAX = 1920 * 1080;
 
 export class Game {
   scene!: Scene;
@@ -67,6 +69,8 @@ export class Game {
   private maxPR = 1;
   private pr = 1;
   private perf = { acc: 0, frames: 0, worst: 0, fps: 60, ms: 16, show: false, timer: 0 };
+  /** Com'è andata l'ultima volta che si è abbassata la risoluzione (vedi trackPerformance). */
+  private riduzione = { prima: 0, inutili: 0, da: 1, ferma: false };
   /** Pixel reali per unità di gioco (per i disegni 2D in cache). */
   rs = 1;
   private readonly g: CanvasRenderingContext2D;
@@ -76,7 +80,8 @@ export class Game {
   constructor(gl: HTMLCanvasElement, private readonly ui: HTMLCanvasElement) {
     this.wrap = gl.parentElement!;
     this.g = ui.getContext('2d')!;
-    this.renderer = new THREE.WebGLRenderer({ canvas: gl, antialias: true, powerPreference: 'high-performance' });
+    // sul computer i bordi li leviga l'ultimo passaggio (PostFX): qui sarebbe lavoro doppio
+    this.renderer = new THREE.WebGLRenderer({ canvas: gl, antialias: MOBILE, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -102,7 +107,7 @@ export class Game {
     ui.addEventListener('pointerdown', (e) => {
       // per il mouse NON blocchiamo l'evento: altrimenti il browser non genera più i "mousedown" (clic e tasto destro)
       if (e.pointerType !== 'mouse') e.preventDefault();
-      // tre tocchi veloci nell'angolo in alto a sinistra: contatore FPS (come il tasto F sul computer)
+      // tre tocchi veloci nell'angolo in alto a sinistra: contatore FPS (come il tasto F2 sul computer)
       {
         const q = toGame(e);
         if (q.x < 90 && q.y < 60) {
@@ -173,7 +178,7 @@ export class Game {
       this.sfx.unlock();
       input.padActive = false;
       input.keys.add(e.code);
-      if (e.code === 'KeyF') this.perf.show = !this.perf.show; // contatore FPS
+      if (e.code === 'F2' || e.code === 'KeyF') this.perf.show = !this.perf.show; // contatore FPS
       if (e.code === 'Escape' || e.code === 'KeyP') {
         this.togglePause();
         return;
@@ -261,7 +266,10 @@ export class Game {
         }
       });
     }
+    // su uno schermo grande i pixel sono già tanti: in Alta non se ne disegnano più di quelli di uno schermo Full HD
+    if (!ultra) this.maxPR = Math.min(this.maxPR, Math.max(PR_FLOOR, Math.sqrt(PIXEL_MAX / (this.cssSize.w * this.cssSize.h))));
     this.pr = this.maxPR;
+    this.riduzione = { prima: 0, inutili: 0, da: this.pr, ferma: false };
     this.applyPixelRatio();
     this.postfx?.dispose();
     // effetti a schermo intero (bagliore, ombre di contatto, sfocatura) solo in Ultra: ognuno ridisegna tutto lo schermo
@@ -271,7 +279,10 @@ export class Game {
       ? new PostFX(this.renderer, this.world.scene, this.world.camera, this.cssSize.w, this.cssSize.h, { ssao: true, bloom: 0.12, speed: true })
       : q === 'alta' && !MOBILE
         ? new PostFX(this.renderer, this.world.scene, this.world.camera, this.cssSize.w, this.cssSize.h, { ssao: false, bloom: 0.08, speed: false })
-        : null;
+        : MOBILE
+          ? null
+          : // Leggera sul computer: solo il passaggio finale (bordi levigati e colore), che costa pochissimo
+            new PostFX(this.renderer, this.world.scene, this.world.camera, this.cssSize.w, this.cssSize.h, { ssao: false, bloom: 0, speed: false });
     this.warmUp();
   }
 
@@ -297,8 +308,19 @@ export class Game {
     p.worst = 0;
     // mai durante il rallentatore: cambiare risoluzione costa un attimo e si sentirebbe proprio al bersaglio
     if (document.visibilityState !== 'visible' || !this.world || this.world.focus !== null) return;
-    const tooSlow = this.scene.racing ? avg > 1 / 30 : avg > 1 / 45;
-    if (tooSlow && this.pr > PR_FLOOR) {
+    const r = this.riduzione;
+    if (r.prima && avg > r.prima * 0.96) {
+      // la risoluzione più bassa non ha aiutato: il limite è altrove (schermo a 30 Hz, risparmio energetico, processore)
+      if (++r.inutili >= 2) {
+        this.pr = r.da;
+        r.ferma = true;
+        this.applyPixelRatio();
+      }
+    } else if (r.prima) r.inutili = 0;
+    r.prima = 0;
+    if (avg > 1 / 55 && this.pr > PR_FLOOR && !r.ferma) {
+      if (!r.inutili) r.da = this.pr;
+      r.prima = avg;
       this.pr = Math.max(PR_FLOOR, Math.round((this.pr - 0.1) * 100) / 100);
       this.applyPixelRatio();
     } else if (!this.scene.racing && avg < 1 / 57 && this.pr < this.maxPR) {
@@ -323,14 +345,22 @@ export class Game {
     return c;
   }
 
+  /** Il nome della scheda video, mostrato con F2: serve a capire quanta grafica può reggere. */
+  private get schedaVideo(): string {
+    const gl = this.renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  }
+
   private drawPerf(g: CanvasRenderingContext2D): void {
     const p = this.perf;
     g.fillStyle = 'rgba(0,0,0,0.6)';
-    g.fillRect(W / 2 - 150, 92, 300, 24);
+    g.fillRect(W / 2 - 190, 92, 380, 42);
     const col = p.fps >= 55 ? '#7dff8a' : p.fps >= 40 ? '#ffd27a' : '#ff6b6b';
     text(g, `${p.fps} FPS · ${p.ms} ms · picco ${Math.round(p.timer)} ms · ris. ${this.pr.toFixed(2)} · ${this.quality.toUpperCase()}${MOBILE ? ' TEL' : ''}`, W / 2, 104, 13, {
       color: col, align: 'center', baseline: 'middle', font: SANS, weight: 'bold',
     });
+    text(g, `v. ${__VERSIONE__} · ${this.schedaVideo}`, W / 2, 122, 11, { color: '#fff', align: 'center', baseline: 'middle', font: SANS, maxWidth: 370 });
   }
 
   private cornerTaps: number[] = [];
@@ -483,6 +513,19 @@ export class Game {
    */
   private renderSplit(views: SplitView[]): void {
     const r = this.renderer;
+    if (this.postfx) {
+      // con il passaggio finale: bordi levigati e colore anche nello schermo diviso
+      const auto = r.shadowMap.autoUpdate;
+      this.postfx.renderRiquadri(views, (i) => {
+        const v = views[i];
+        v.camera.aspect = (v.w * this.cssSize.w) / Math.max(1, v.h * this.cssSize.h);
+        v.camera.updateProjectionMatrix();
+        r.shadowMap.autoUpdate = i === 0; // le ombre una volta sola per fotogramma
+        r.render(this.world.scene, v.camera);
+      });
+      r.shadowMap.autoUpdate = auto;
+      return;
+    }
     const { w: cw, h: ch } = this.cssSize;
     const auto = r.shadowMap.autoUpdate;
     r.shadowMap.autoUpdate = false;

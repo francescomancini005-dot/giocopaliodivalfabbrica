@@ -10,7 +10,7 @@ import { buildBackdrop } from './backdrop';
 import { buildCrowd, type Crowd, type Person } from './crowd';
 import { FlagSet, type FlagContact } from './flags';
 import { Stall } from './stall';
-import { pbr, type TimeOfDay } from './graphics';
+import { impostaLuceCielo, pbr, type TimeOfDay } from './graphics';
 import {
   bannerTexture,
   saracinoDiskTexture,
@@ -933,6 +933,7 @@ export class World {
       this.skyMat.uniforms.top.value.set(0x0b1530);
       this.skyMat.uniforms.bottom.value.set(0x3a3550);
       sc.environmentIntensity = 0.14;
+      impostaLuceCielo(0.14, new THREE.Color(0.08, 0.1, 0.18)); // cielo di notte (la foto è di giorno)
       sc.fog = new THREE.Fog(0x121828, 80, 420);
       this.hemi.color.set(0x5d6f9a);
       this.hemi.groundColor.set(0x2a2218);
@@ -950,6 +951,7 @@ export class World {
       this.skyMat.uniforms.top.value.set(0x6fa3d6);
       this.skyMat.uniforms.bottom.value.set(0xe8eef0);
       sc.environmentIntensity = 0.8;
+      impostaLuceCielo(this.dayBackground ? 0.62 : 0.25); // un po' meno della foto: senza riflessi la sabbia sembrava più chiara
       sc.fog = new THREE.Fog(0xd8e0e2, 140, 760);
       this.hemi.color.set(0xcfe2ff);
       this.hemi.groundColor.set(0x8a6f48);

@@ -5,9 +5,8 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { SSAOPass } from 'three/examples/jsm/postprocessing/SSAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 
 export type Quality = 'leggera' | 'alta' | 'ultra';
 
@@ -125,39 +124,83 @@ function tex(path: string, srgb: boolean, repeat: number): THREE.Texture {
 }
 
 /**
- * Materiale fisico con colore, rilievo (normal map) e ruvidità.
+ * Luce del cielo sulle superfici opache (Lambert): la foto a 360° illumina solo i materiali "fisici", così la si
+ * aggiunge a mano, un colore unico. La imposta il mondo con l'ora del Palio (giorno/sera).
+ */
+export const LUCE_CIELO = { value: new THREE.Color(0.3, 0.32, 0.34) };
+/** Colore medio della metà alta della foto del cielo (calcolato da applySky): da qui viene LUCE_CIELO. */
+export const CIELO_MEDIO = new THREE.Color(0.55, 0.62, 0.72);
+
+/** Luce del cielo sulle superfici opache, pari a quella che la foto a 360° dà ai materiali fisici con questa intensità. */
+export function impostaLuceCielo(intensita: number, colore: THREE.Color = CIELO_MEDIO): void {
+  LUCE_CIELO.value.copy(colore).multiplyScalar(Math.PI * intensita);
+}
+
+function mediaCielo(hdr: THREE.DataTexture): void {
+  const { data, width, height } = hdr.image as { data: ArrayLike<number>; width: number; height: number };
+  if (!data || !width) return;
+  const half = hdr.type === THREE.HalfFloatType;
+  const v = (i: number) => (half ? THREE.DataUtils.fromHalfFloat(data[i]) : data[i]);
+  const ch = data.length / (width * height);
+  let r = 0, g = 0, b = 0, w = 0;
+  // riga per riga della metà alta, pesata come la vede un pavimento (coseno dell'altezza del sole)
+  for (let y = 0; y < height / 2; y += 2) {
+    const k = Math.cos((y / height) * Math.PI) * Math.sin((y / height) * Math.PI);
+    for (let x = 0; x < width; x += 4) {
+      const i = (y * width + x) * ch;
+      r += Math.min(v(i), 8) * k; g += Math.min(v(i + 1), 8) * k; b += Math.min(v(i + 2), 8) * k; w += k;
+    }
+  }
+  if (w > 0) CIELO_MEDIO.setRGB(r / w, g / w, b / w);
+}
+
+/**
+ * Sabbia, prato e cemento: opachi, coprono quasi tutto lo schermo e non hanno riflessi. Con il materiale "Lambert" (senza
+ * calcolo dei riflessi) costano molto meno. Il cuoio resta fisico: ha una sua lucentezza.
  * repeat = quante volte la texture si ripete per unità di UV (per il terreno le UV sono in metri).
  */
-export function pbr(name: PbrName, repeat: number, opts: { color?: THREE.ColorRepresentation; normal?: number } = {}): THREE.MeshStandardMaterial {
+export function pbr(name: 'sand' | 'grass' | 'concrete', repeat: number, opts?: PbrOpts): THREE.MeshLambertMaterial;
+export function pbr(name: 'leather', repeat: number, opts?: PbrOpts): THREE.MeshStandardMaterial;
+export function pbr(name: PbrName, repeat: number, opts: PbrOpts = {}): THREE.MeshLambertMaterial | THREE.MeshStandardMaterial {
   const dir = `textures/${name}/`;
-  if (MOBILE) {
-    // telefono: solo il colore a 512 px (rilievo e lucidità su uno schermo piccolo non si notano)
-    return new THREE.MeshStandardMaterial({ map: tex(`${dir}diff_m.webp`, true, repeat), roughness: 0.92, metalness: 0, color: opts.color ?? 0xffffff });
+  const color = opts.color ?? 0xffffff;
+  if (name === 'leather') {
+    if (MOBILE) return new THREE.MeshStandardMaterial({ map: tex(`${dir}diff_m.webp`, true, repeat), roughness: 0.92, metalness: 0, color });
+    const m = new THREE.MeshStandardMaterial({
+      map: tex(`${dir}diff.webp`, true, repeat),
+      normalMap: tex(`${dir}nor.webp`, false, repeat),
+      roughnessMap: tex(`${dir}rough.webp`, false, repeat),
+      roughness: 1,
+      metalness: 0,
+      color,
+    });
+    const n = opts.normal ?? 1;
+    m.normalScale.set(n, n);
+    return m;
   }
-  const m = new THREE.MeshStandardMaterial({
-    map: tex(`${dir}diff.webp`, true, repeat),
-    normalMap: tex(`${dir}nor.webp`, false, repeat),
-    roughnessMap: tex(`${dir}rough.webp`, false, repeat),
-    roughness: 1,
-    metalness: 0,
-    color: opts.color ?? 0xffffff,
-  });
+  // telefono: solo il colore a 512 px (il rilievo su uno schermo piccolo non si nota)
+  const m = MOBILE
+    ? new THREE.MeshLambertMaterial({ map: tex(`${dir}diff_m.webp`, true, repeat), color })
+    : new THREE.MeshLambertMaterial({ map: tex(`${dir}diff.webp`, true, repeat), normalMap: tex(`${dir}nor.webp`, false, repeat), color });
   const n = opts.normal ?? 1;
   m.normalScale.set(n, n);
   // prato e sabbia: macchie più chiare e più scure su grande scala, così la ripetizione della texture non si nota
   if (name === 'grass') addMacroVariation(m, 0.025, 0.2, [1.0, 1.04, 0.9]);
-  if (name === 'sand') addMacroVariation(m, 0.06, 0.1, [1.0, 0.97, 0.93]);
+  else if (name === 'sand') addMacroVariation(m, 0.06, 0.1, [1.0, 0.97, 0.93]);
+  else addMacroVariation(m, 0, 0, [1, 1, 1]);
   return m;
 }
+type PbrOpts = { color?: THREE.ColorRepresentation; normal?: number };
 
 /**
  * Variazione di colore su grande scala (rumore calcolato dalla posizione nel mondo): toglie l'effetto
  * "piastrella ripetuta" a prato e sabbia. freq in 1/metri, amp = quanto scurisce/schiarisce, tint = colore delle chiazze.
  */
-function addMacroVariation(m: THREE.MeshStandardMaterial, freq: number, amp: number, tint: [number, number, number]): void {
+function addMacroVariation(m: THREE.Material, freq: number, amp: number, tint: [number, number, number]): void {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uMacro = { value: new THREE.Vector3(freq, amp, 0) };
     sh.uniforms.uMacroTint = { value: new THREE.Vector3(...tint) };
+    sh.uniforms.uCielo = LUCE_CIELO;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vMacroW;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvMacroW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -165,7 +208,7 @@ function addMacroVariation(m: THREE.MeshStandardMaterial, freq: number, amp: num
       .replace(
         '#include <common>',
         `#include <common>
-        varying vec3 vMacroW; uniform vec3 uMacro; uniform vec3 uMacroTint;
+        varying vec3 vMacroW; uniform vec3 uMacro; uniform vec3 uMacroTint; uniform vec3 uCielo;
         float mHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float mNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(mHash(i), mHash(i + vec2(1, 0)), f.x), mix(mHash(i + vec2(0, 1)), mHash(i + vec2(1, 1)), f.x), f.y); }`,
@@ -176,6 +219,11 @@ function addMacroVariation(m: THREE.MeshStandardMaterial, freq: number, amp: num
         { vec2 q = vMacroW.xz * uMacro.x;
           float nz = mNoise(q) * 0.6 + mNoise(q * 2.7 + 13.0) * 0.4;
           diffuseColor.rgb *= mix(vec3(1.0), uMacroTint, nz) * (1.0 + (nz - 0.5) * 2.0 * uMacro.y); }`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        reflectedLight.indirectDiffuse += uCielo * BRDF_Lambert(diffuseColor.rgb);`,
       );
   };
   m.customProgramCacheKey = () => `macro-${freq}-${amp}`;
@@ -208,6 +256,7 @@ export function saveTimeOfDay(t: TimeOfDay): void {
 export function applySky(renderer: THREE.WebGLRenderer, scene: THREE.Scene, hdr: THREE.DataTexture | null): void {
   if (!hdr) return;
   hdr.mapping = THREE.EquirectangularReflectionMapping;
+  mediaCielo(hdr);
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromEquirectangular(hdr).texture;
   scene.environmentIntensity = 0.85;
@@ -221,51 +270,60 @@ export function applySky(renderer: THREE.WebGLRenderer, scene: THREE.Scene, hdr:
 // ------------------------------------------------------------------ post-produzione
 
 /**
- * Correzione colore "da film" (pomeriggio di settembre): curva a S morbida, luci calde e ombre appena
- * più fredde, un filo di saturazione in più, vignettatura e una grana finissima che toglie l'effetto plastica.
+ * L'ultimo passaggio, tutto in uno: esposizione da film, bordi levigati (FXAA), nitidezza e colore (curva a S morbida, luci
+ * calde e ombre appena più fredde, un filo di saturazione, vignettatura, grana finissima). Erano tre passaggi a schermo
+ * intero: riuniti, l'immagine si legge e si scrive una volta sola.
  */
-const GradeShader = {
-  uniforms: {
-    tDiffuse: { value: null },
-    vignette: { value: 0.34 },
-    warmth: { value: 0.03 },
-    contrast: { value: 1.07 },
-    saturation: { value: 1.1 },
-    grain: { value: 0.018 },
-    time: { value: 0 },
-    texel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
-    sharpen: { value: 0.35 },
-  },
-  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float vignette; uniform float warmth; uniform float contrast;
-    uniform float saturation; uniform float grain; uniform float time; uniform vec2 texel; uniform float sharpen; varying vec2 vUv;
+const finale = () =>
+  new THREE.RawShaderMaterial({
+    uniforms: {
+      tDiffuse: { value: null },
+      toneMappingExposure: { value: 1 },
+      texel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
+      grain: { value: 0.018 },
+      time: { value: 0 },
+    },
+    depthTest: false,
+    depthWrite: false,
+    vertexShader: `precision highp float;
+    uniform mat4 modelViewMatrix; uniform mat4 projectionMatrix; attribute vec3 position; attribute vec2 uv; varying vec2 vUv;
+    void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `precision highp float;
+    uniform sampler2D tDiffuse; uniform vec2 texel; uniform float grain; uniform float time; varying vec2 vUv;
+    #include <tonemapping_pars_fragment>
+    #include <colorspace_pars_fragment>
+    const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + time) * 43758.5453); }
+    vec3 leggi(vec2 p){ return sRGBTransferOETF(vec4(ACESFilmicToneMapping(texture2D(tDiffuse, p).rgb), 1.0)).rgb; }
     void main(){
-      vec4 c = texture2D(tDiffuse, vUv);
-      // nitidezza: recupera i dettagli fini che l'antiscalettatura ammorbidisce
-      vec3 nb = texture2D(tDiffuse, vUv + vec2(texel.x, 0.0)).rgb + texture2D(tDiffuse, vUv - vec2(texel.x, 0.0)).rgb
-              + texture2D(tDiffuse, vUv + vec2(0.0, texel.y)).rgb + texture2D(tDiffuse, vUv - vec2(0.0, texel.y)).rgb;
-      c.rgb = max(vec3(0.0), c.rgb + (c.rgb - nb * 0.25) * sharpen);
-      // curva a S morbida attorno al grigio medio
-      vec3 x = clamp(c.rgb, 0.0, 1.0);
-      vec3 s = x * x * (3.0 - 2.0 * x);
-      c.rgb = mix(x, s, contrast - 1.0) * 1.0;
-      c.rgb = (c.rgb - 0.5) * (1.0 + (contrast - 1.0) * 0.5) + 0.5;
-      // saturazione
-      float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
-      c.rgb = mix(vec3(l), c.rgb, saturation);
-      // toni divisi: luci calde, ombre leggermente fredde
-      c.rgb += vec3(warmth, warmth * 0.35, -warmth * 0.8) * smoothstep(0.35, 0.95, l);
-      c.rgb += vec3(-0.012, 0.0, 0.022) * (1.0 - smoothstep(0.0, 0.4, l));
-      // vignettatura
-      float d = distance(vUv, vec2(0.5));
-      c.rgb *= 1.0 - vignette * smoothstep(0.35, 0.85, d);
-      // grana
-      c.rgb += (hash(vUv * 1000.0) - 0.5) * grain;
-      gl_FragColor = c;
+      vec3 m = leggi(vUv);
+      vec3 no = leggi(vUv + vec2(-0.5, 0.5) * texel * 1.5), ne = leggi(vUv + vec2(0.5, 0.5) * texel * 1.5);
+      vec3 so = leggi(vUv + vec2(-0.5, -0.5) * texel * 1.5), se = leggi(vUv + vec2(0.5, -0.5) * texel * 1.5);
+      float lm = dot(m, LUMA), lno = dot(no, LUMA), lne = dot(ne, LUMA), lso = dot(so, LUMA), lse = dot(se, LUMA);
+      float lmin = min(lm, min(min(lno, lne), min(lso, lse))), lmax = max(lm, max(max(lno, lne), max(lso, lse)));
+      vec3 c = m;
+      if (lmax - lmin > max(0.04, lmax * 0.125)) {
+        // un bordo: si sfuma lungo la sua direzione
+        vec2 dir = vec2((lno + lne) - (lso + lse), (lno + lso) - (lne + lse));
+        float corto = 1.0 / (min(abs(dir.x), abs(dir.y)) + max((lno + lne + lso + lse) * 0.03125, 0.0078));
+        dir = clamp(dir * corto, -8.0, 8.0) * texel;
+        vec3 a = 0.5 * (leggi(vUv - dir / 6.0) + leggi(vUv + dir / 6.0));
+        vec3 b = a * 0.5 + 0.25 * (leggi(vUv - dir * 0.5) + leggi(vUv + dir * 0.5));
+        float lb = dot(b, LUMA);
+        c = lb < lmin || lb > lmax ? a : b;
+      } else c = max(vec3(0.0), m + (m - (no + ne + so + se) * 0.25) * 0.45); // dove non ci sono bordi, più dettaglio
+      c = clamp(c, 0.0, 1.0);
+      c = mix(c, c * c * (3.0 - 2.0 * c), 0.07);
+      c = (c - 0.5) * 1.035 + 0.5;
+      float l = dot(c, LUMA);
+      c = mix(vec3(l), c, 1.1);
+      c += vec3(0.03, 0.0105, -0.024) * smoothstep(0.35, 0.95, l);
+      c += vec3(-0.012, 0.0, 0.022) * (1.0 - smoothstep(0.0, 0.4, l));
+      c *= 1.0 - 0.34 * smoothstep(0.35, 0.85, distance(vUv, vec2(0.5)));
+      c += (hash(vUv * 1000.0) - 0.5) * grain;
+      gl_FragColor = vec4(c, 1.0);
     }`,
-};
+  });
 
 /** Scia di velocità: sfocatura radiale verso il centro, più forte ai bordi (solo a galoppo pieno). */
 const SpeedShader = {
@@ -287,24 +345,25 @@ const SpeedShader = {
 
 export interface PostFXOptions {
   ssao: boolean; // ombre di contatto (le più pesanti)
-  bloom: number; // forza del bagliore
+  bloom: number; // forza del bagliore (0 = niente)
   speed: boolean; // scia di velocità
 }
 
 export class PostFX {
   readonly composer: EffectComposer;
   private readonly ao: SSAOPass | null = null;
+  private readonly bagliore: UnrealBloomPass | null = null;
   private readonly bokeh: BokehPass;
-  private readonly fxaa: ShaderPass;
-  private readonly grade: ShaderPass;
+  private readonly finale = finale();
+  private readonly schermo = new FullScreenQuad(this.finale);
   private readonly speedPass: ShaderPass | null = null;
   private focus: number | null = null;
   private speed = 0;
 
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, w: number, h: number, opts: PostFXOptions) {
+  constructor(private readonly renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, w: number, h: number, opts: PostFXOptions) {
     const c = new EffectComposer(renderer);
     c.addPass(new RenderPass(scene, camera));
-    // ombre nei punti di contatto (tribune, staccionate, cavallo sulla sabbia)
+    // ombre nei punti di contatto (oggetti e persone sul pavimento)
     if (opts.ssao) {
       this.ao = new SSAOPass(scene, camera, w, h);
       this.ao.kernelRadius = 0.6;
@@ -312,23 +371,21 @@ export class PostFX {
       this.ao.maxDistance = 0.02;
       c.addPass(this.ao);
     }
-    // bagliore solo sulle parti molto luminose (cielo, metallo, sabbia al sole)
-    c.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), opts.bloom, 0.4, 0.96));
-    // sfocatura dello sfondo: solo nel rallentatore al bersaglio
+    // bagliore solo sulle parti molto luminose (fari, metallo)
+    if (opts.bloom > 0) {
+      this.bagliore = new UnrealBloomPass(new THREE.Vector2(w, h), opts.bloom, 0.4, 0.96);
+      c.addPass(this.bagliore);
+    }
+    // sfocatura dello sfondo: solo nel rallentatore
     this.bokeh = new BokehPass(scene, camera, { focus: 10, aperture: 0.0025, maxblur: 0.004 });
     this.bokeh.enabled = false;
     c.addPass(this.bokeh);
-    c.addPass(new OutputPass());
     if (opts.speed) {
       this.speedPass = new ShaderPass(SpeedShader);
       this.speedPass.enabled = false;
       c.addPass(this.speedPass);
     }
-    // prima l'antiscalettatura, poi colore e nitidezza (così la nitidezza non viene di nuovo ammorbidita)
-    this.fxaa = new ShaderPass(FXAAShader);
-    c.addPass(this.fxaa);
-    this.grade = new ShaderPass(GradeShader);
-    c.addPass(this.grade);
+    c.addPass(new ShaderPass(this.finale));
     this.composer = c;
     this.setSize(w, h, renderer.getPixelRatio());
   }
@@ -341,10 +398,10 @@ export class PostFX {
   setSize(w: number, h: number, pixelRatio: number): void {
     this.composer.setPixelRatio(pixelRatio);
     this.composer.setSize(w, h);
+    // il bagliore è sfocato per natura: a metà risoluzione è identico e costa un quarto
+    this.bagliore?.setSize((w * pixelRatio) / 2, (h * pixelRatio) / 2);
     this.ao?.setSize(w * pixelRatio, h * pixelRatio);
-    (this.grade.uniforms as Record<string, THREE.IUniform>)['texel'].value.set(1 / (w * pixelRatio), 1 / (h * pixelRatio));
-    const res = this.fxaa.material.uniforms['resolution'];
-    if (res) res.value.set(1 / (w * pixelRatio), 1 / (h * pixelRatio));
+    this.finale.uniforms.texel.value.set(1 / (w * pixelRatio), 1 / (h * pixelRatio));
   }
 
   /** Distanza a cui mettere a fuoco (metri), o null per nessuna sfocatura. */
@@ -374,11 +431,43 @@ export class PostFX {
       this.speedPass.enabled = this.speed > 0.01 && this.focus === null;
       (this.speedPass.uniforms as Record<string, THREE.IUniform>)['amount'].value = this.speed * 0.035;
     }
-    const gu = this.grade.uniforms as Record<string, THREE.IUniform>;
-    gu['time'].value = (performance.now() % 10000) / 1000;
-    // mentre si mira niente grana: il bersaglio deve essere pulito
-    gu['grain'].value = this.focus !== null ? 0 : 0.018;
+    this.prepara();
     if (this.focus !== null) (this.bokeh.uniforms as Record<string, THREE.IUniform>)['focus'].value = this.focus;
     this.composer.render();
+  }
+
+  /**
+   * Più inquadrature nella stessa immagine (schermo diviso), con il solo passaggio finale: niente bagliore né sfocature.
+   * I riquadri sono in frazioni dello schermo, dall'alto a sinistra.
+   */
+  renderRiquadri(riquadri: { x: number; y: number; w: number; h: number }[], disegna: (i: number) => void): void {
+    const r = this.renderer;
+    const t = this.composer.readBuffer;
+    t.scissorTest = true;
+    riquadri.forEach((q, i) => {
+      const x = Math.round(q.x * t.width);
+      const w = Math.round((q.x + q.w) * t.width) - x;
+      const h = Math.round(q.h * t.height);
+      const y = Math.round((1 - q.y - q.h) * t.height); // WebGL conta dal basso
+      t.viewport.set(x, y, w, h);
+      t.scissor.set(x, y, w, h);
+      r.setRenderTarget(t);
+      disegna(i);
+    });
+    t.scissorTest = false;
+    t.viewport.set(0, 0, t.width, t.height);
+    t.scissor.set(0, 0, t.width, t.height);
+    this.prepara();
+    this.finale.uniforms.tDiffuse.value = t.texture;
+    r.setRenderTarget(null);
+    this.schermo.render(r);
+  }
+
+  private prepara(): void {
+    const u = this.finale.uniforms;
+    u.toneMappingExposure.value = this.renderer.toneMappingExposure;
+    u.time.value = (performance.now() % 10000) / 1000;
+    // al rallentatore niente grana: l'immagine deve essere pulita
+    u.grain.value = this.focus !== null ? 0 : 0.018;
   }
 }
