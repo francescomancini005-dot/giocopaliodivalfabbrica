@@ -54,8 +54,8 @@ function personGeometry(): THREE.BufferGeometry {
 const SECTORS = 16;
 
 const SKIN = ['#f1c9a5', '#e0ac85', '#c68863', '#8d5a3b', '#f5d6bc'];
-const HAIR = ['#2a1d14', '#3b2a1e', '#5a3d25', '#141414', '#8a6a3a', '#bfbfbf', '#a0522d'];
-const PANTS = ['#2b3a55', '#3d4f73', '#1e1e1e', '#5b5448', '#2f4a2f', '#6b6b6b', '#d9d4c8'];
+export const HAIR = ['#2a1d14', '#3b2a1e', '#5a3d25', '#141414', '#8a6a3a', '#bfbfbf', '#a0522d'];
+export const PANTS = ['#2b3a55', '#3d4f73', '#1e1e1e', '#5b5448', '#2f4a2f', '#6b6b6b', '#d9d4c8'];
 
 /** Il pubblico: un gruppo di spicchi; density (0…1) toglie a caso una parte delle persone (schermo diviso). */
 export interface Crowd {

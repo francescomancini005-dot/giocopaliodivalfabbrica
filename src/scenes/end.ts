@@ -40,6 +40,7 @@ export class EndScene implements Scene {
     }
     this.buttons = [{ x: W / 2 - 130, y: 470, w: 260, h: 52, label: 'Gioca ancora', primary: true, onClick: () => this.game.go(new TitleScene(this.game, game.tournament?.player)) }];
     game.sfx.fanfare();
+    game.world.festa(this.winner); // coriandoli veri sul campo, nei colori del rione
   }
 
   update(dt: number): void {

@@ -10,6 +10,10 @@ import { buildBackdrop } from './backdrop';
 import { buildCrowd, type Crowd, type Person } from './crowd';
 import { FlagSet, type FlagContact } from './flags';
 import { Stall } from './stall';
+import { assets } from '../assets';
+import type { RioneId } from '../rules';
+import { Particelle, creaBandiere, creaFasci, type Bandiera } from './atmosfera';
+import { creaSpettatori, type Spettatore } from './spettatori';
 import { impostaLuceCielo, pbr, type TimeOfDay } from './graphics';
 import {
   bannerTexture,
@@ -106,16 +110,27 @@ export class World {
   private readonly sunOffset = new THREE.Vector3(-80, 68, 62);
   private hemi!: THREE.HemisphereLight;
   private skyMat!: THREE.ShaderMaterial;
+  /** Cielo di notte: blu profondo, chiarore del paese all'orizzonte, nubi sottili, stelle e luna. */
+  private nightSkyMat!: THREE.ShaderMaterial;
+  /** Coni di luce dei fari, appena visibili (di sera). */
+  private fasci: THREE.InstancedMesh | null = null;
+  /** Coriandoli del vincitore e polvere nei fari. */
+  private particelle!: Particelle;
   private readonly floodGlows: THREE.Object3D[] = [];
   private floodHeadMat!: THREE.MeshBasicMaterial;
   /** 'sera' = Palio con i fari del campo accesi. */
   timeOfDay: TimeOfDay = 'giorno';
   private readonly guide: THREE.InstancedMesh;
   private crowd!: Crowd;
+  /** Prima fila delle tribune e gente in piedi in curva: persone vere (vedi spettatori.ts). */
+  private primaFila: Crowd | null = null;
+  private inPiedi: Crowd | null = null;
 
   /** Quante persone sulle tribune (1 = tutte): con lo schermo diviso se ne disegnano meno. */
   setCrowdDensity(k: number): void {
     this.crowd?.setDensity(k);
+    this.primaFila?.setDensity(k);
+    this.inPiedi?.setDensity(k);
   }
   private readonly crowdUniforms = { uTime: { value: 0 }, uCheer: { value: 0 } };
   private cheer = 0;
@@ -241,6 +256,38 @@ export class World {
       fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying float vY; void main(){ gl_FragColor = vec4(mix(bottom, top, clamp(pow(max(vY,0.0),0.6),0.0,1.0)),1.0); }',
     });
     this.skyMat = mat;
+    this.nightSkyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      // (dal Palio de Bastioli) blu della sera, chiarore caldo del paese all'orizzonte, velo di nubi, stelle e luna
+      fragmentShader: `varying vec3 vP;
+        float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+        void main(){
+          vec3 d = normalize(vP); float su = max(d.y, 0.0);
+          vec3 c = mix(vec3(0.030, 0.042, 0.105), vec3(0.006, 0.011, 0.034), pow(su, 0.55));
+          c += vec3(0.150, 0.075, 0.045) * exp(-su * 7.0);
+          vec2 q = d.xz / (su + 0.22);
+          float nubi = n(q * 1.6) * 0.5 + n(q * 3.7 + 5.0) * 0.3 + n(q * 8.3 + 9.0) * 0.2;
+          nubi = smoothstep(0.46, 0.85, nubi) * smoothstep(0.02, 0.3, su);
+          vec2 g = q * 75.0; vec2 cella = floor(g); float r = h(cella);
+          vec2 dove = vec2(h(cella + 3.1), h(cella + 7.7)) * 0.6 + 0.2;
+          float stella = step(0.982, r) * smoothstep(0.13, 0.02, length(fract(g) - dove)) * (0.25 + 0.75 * h(cella + 1.3));
+          c += stella * mix(vec3(0.7, 0.8, 1.0), vec3(1.0, 0.85, 0.65), h(cella + 5.5)) * smoothstep(0.05, 0.4, su) * (1.0 - nubi * 0.9) * 0.8;
+          vec3 L = normalize(vec3(0.42, 0.40, -0.80)); float a = dot(d, L);
+          c = mix(c, vec3(0.055, 0.058, 0.085) + vec3(0.035, 0.02, 0.012) * exp(-su * 4.0), nubi * 0.7);
+          c += vec3(0.30, 0.34, 0.46) * (pow(max(a, 0.0), 900.0) * 0.35 + pow(max(a, 0.0), 60.0) * 0.07);
+          float disco = smoothstep(0.99955, 0.99964, a);
+          vec2 m = vec2(dot(d, normalize(cross(L, vec3(0, 1, 0)))), d.y - L.y) * 90.0;
+          c = mix(c, vec3(0.95, 0.92, 0.82) * (0.62 + 0.38 * n(m * 1.6 + 4.0)), disco);
+          gl_FragColor = vec4(c, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
     const sky = new THREE.Mesh(geo, mat);
     sky.name = 'sky'; // nascosto quando c'è la foto HDRI del cielo
     this.scene.add(sky);
@@ -281,7 +328,7 @@ export class World {
     const sandGeo = new THREE.ShapeGeometry(new THREE.Shape(outline));
     sandGeo.rotateX(-Math.PI / 2);
     // sabbia: texture PBR con i granelli in rilievo (UV in metri → ripetizione ogni 3 m)
-    const sandMat = pbr('sand', 1 / 3, { color: 0xfff2dc, normal: 1.9 }); // granelli e impronte più in rilievo
+    const sandMat = pbr('sand', 1 / 3, { color: 0xfff2dc, normal: 1.9, usura: { mezzo: S / 2, raggio: R } }); // granelli e impronte più in rilievo
     const sand = new THREE.Mesh(sandGeo, sandMat);
     sand.receiveShadow = true;
     this.scene.add(sand);
@@ -569,9 +616,16 @@ export class World {
     const standGeos: THREE.BufferGeometry[] = []; // gradoni uniti in un solo oggetto (più leggero da disegnare)
     const postMat = new THREE.MeshLambertMaterial({ color: 0x555555 });
     // y = come prima (centro della vecchia sagoma); la persona siede sul gradone, 0,45 m più in basso
-    const addPeople = (x: number, y: number, z: number, colors: string[], yaw: number) => {
+    // le prime due file si vedono da vicino: persone vere (solo sul computer, se le figure sono arrivate)
+    const figure = Object.keys(assets.figure).length === 6;
+    const davanti: Spettatore[] = [];
+    const addPeople = (x: number, y: number, z: number, colors: string[], yaw: number, fila = 9) => {
       if (seeds() < 0.12) return;
       const color = new THREE.Color(colors[Math.floor(seeds() * colors.length)]);
+      if (figure && fila < 2) {
+        davanti.push({ x: x - Math.sin(yaw) * 0.12, y: y - 0.45, z: z - Math.cos(yaw) * 0.12, yaw, maglia: color });
+        return;
+      }
       people.push({ x, y, z, color, shirt: color, yaw });
     };
     const addBanner = (tex: THREE.Texture, w: number, x: number, z: number, yaw: number) => {
@@ -600,7 +654,7 @@ export class World {
         box.updateMatrix();
         standGeos.push(bakeStepShade(box.geometry.applyMatrix4(box.matrix)));
         for (let x = x0 + 0.5; x < x1 - 0.3; x += 0.62) {
-          addPeople(x + (seeds() - 0.5) * 0.2, 0.45 * (i + 1) + 0.45, zFront + sec.side * (i * DEPTH + DEPTH / 2), sec.colors, sec.side > 0 ? Math.PI : 0);
+          addPeople(x + (seeds() - 0.5) * 0.2, 0.45 * (i + 1) + 0.45, zFront + sec.side * (i * DEPTH + DEPTH / 2), sec.colors, sec.side > 0 ? Math.PI : 0, i);
         }
       }
       addBanner(sec.banner, 26, 0, zFront + sec.side * (STEPS * DEPTH + 0.3), sec.side > 0 ? Math.PI : 0);
@@ -625,13 +679,33 @@ export class World {
           standGeos.push(bakeStepShade(box.geometry.applyMatrix4(box.matrix)));
         }
         for (let a = sec.a0 + 0.3 / rr; a < sec.a1; a += 0.62 / rr) {
-          addPeople(ccx + rr * Math.cos(a), 0.45 * (i + 1) + 0.45, rr * Math.sin(a), sec.colors, Math.atan2(-Math.cos(a), -Math.sin(a)));
+          addPeople(ccx + rr * Math.cos(a), 0.45 * (i + 1) + 0.45, rr * Math.sin(a), sec.colors, Math.atan2(-Math.cos(a), -Math.sin(a)), i);
         }
       }
       const am = (sec.a0 + sec.a1) / 2;
       const rb = RAIL_OUT + 3.5 + STEPS * DEPTH + 0.6;
       addBanner(sec.banner, 18, ccx + rb * Math.cos(am), rb * Math.sin(am), Math.atan2(-Math.cos(am), -Math.sin(am)));
     }
+    // gonfaloni dei rioni in cima alle tribune: drappi lunghi a coda di rondine che ondeggiano al vento
+    const gonf: Bandiera[] = [];
+    const topZ = RAIL_OUT + 3.5 + STEPS * DEPTH + 0.5;
+    const alto = 0.45 * STEPS + 6.2;
+    for (const x of [-17, 17]) gonf.push({ rione: 'osteria', x, y: alto, z: -topZ, yaw: 0, largo: 1.3, alto: 3.2, sventola: 0 });
+    (['pedicino', 'badia', 'osteria'] as const).forEach((rione, k) => gonf.push({ rione, x: -14 + k * 14, y: alto, z: topZ, yaw: Math.PI, largo: 1.3, alto: 3.2, sventola: 0 }));
+    for (const [rione, a] of [['pedicino', 1.32 * Math.PI], ['pedicino', 1.12 * Math.PI], ['badia', 0.88 * Math.PI], ['badia', 0.68 * Math.PI]] as const) {
+      gonf.push({ rione, x: ccx + topZ * Math.cos(a), y: alto, z: topZ * Math.sin(a), yaw: Math.atan2(-Math.cos(a), -Math.sin(a)), largo: 1.3, alto: 3.2, sventola: 0 });
+    }
+    this.scene.add(creaBandiere(gonf, this.crowdUniforms.uTime, this.crowdUniforms.uCheer));
+    const asta = new THREE.CylinderGeometry(0.05, 0.06, alto + 0.6);
+    const aste = new THREE.InstancedMesh(asta, postMat, gonf.length);
+    gonf.forEach((b, i) => {
+      // l'asta sta dietro al drappo, verso il bordo sinistro
+      const o = new THREE.Object3D();
+      o.position.set(b.x - Math.cos(b.yaw) * b.largo * 0.56, (alto + 0.6) / 2, b.z + Math.sin(b.yaw) * b.largo * 0.56);
+      o.updateMatrix();
+      aste.setMatrixAt(i, o.matrix);
+    });
+    this.scene.add(aste);
     concrete.vertexColors = true; // ombre "cotte" ai piedi dei gradoni
     const stands = new THREE.Mesh(mergeGeometries(standGeos), concrete);
     stands.receiveShadow = true;
@@ -643,6 +717,27 @@ export class World {
       this.crowdUniforms,
     );
     this.scene.add(this.crowd.group);
+    if (davanti.length) {
+      this.primaFila = creaSpettatori(davanti, seeds, this.crowdUniforms.uTime, this.crowdUniforms.uCheer, true);
+      this.scene.add(this.primaFila.group);
+    }
+    // gente in piedi dietro la staccionata nella curva senza tribune (due file, con spazi)
+    if (figure) {
+      const inPiedi: Spettatore[] = [];
+      const cx = S / 2;
+      for (const fila of [0, 1]) {
+        const rr = RAIL_OUT + 0.9 + fila * 0.75;
+        for (let a = -Math.PI / 2 + 0.25; a < Math.PI / 2 - 0.25; a += 0.62 / rr) {
+          if (seeds() < 0.35 + fila * 0.2) continue;
+          const tinta = seeds() < 0.5 ? [P.primary, B.primary, '#161616', '#ffffff'][Math.floor(seeds() * 4)] : ['#e9e4d8', '#39424f', '#7b2f3a', '#54616b', '#20242c', '#a98d5f'][Math.floor(seeds() * 6)];
+          const x = cx + rr * Math.cos(a);
+          const z = rr * Math.sin(a);
+          inPiedi.push({ x, z, yaw: Math.atan2(-Math.cos(a), -Math.sin(a)), maglia: new THREE.Color(tinta) });
+        }
+      }
+      this.inPiedi = creaSpettatori(inPiedi, seeds, this.crowdUniforms.uTime, this.crowdUniforms.uCheer);
+      this.scene.add(this.inPiedi.group);
+    }
     // bandiere dei rioni sventolate dal pubblico
     const fans = people.filter(() => seeds() < 0.03);
     const flagGeo = new THREE.PlaneGeometry(0.9, 0.6, 6, 1);
@@ -700,11 +795,21 @@ export class World {
       this.scene.add(head);
       const glow = new THREE.Sprite(glowMat);
       glow.position.set(x * 0.98, 22, z * 0.98);
-      glow.scale.setScalar(14);
+      glow.scale.setScalar(8); // prima 14: di sera sembravano lune
       glow.visible = false;
       this.scene.add(glow);
       this.floodGlows.push(glow);
     }
+    // coni di luce dai fari verso il centro del campo
+    const torri = [[-60, -38], [0, -42], [60, -38], [-60, 34], [60, 34]];
+    const fari = torri.map(([x, z]) => new THREE.Vector3(x * 0.98, 21.5, z * 0.98));
+    const versi = fari.map((f) => new THREE.Vector3(-f.x * 0.55, -f.y, -f.z * 0.55));
+    this.fasci = creaFasci(fari, versi, 30, 11);
+    this.fasci.visible = false;
+    this.scene.add(this.fasci);
+    // coriandoli (al centro del campo, per la festa del vincitore) e polvere sospesa nei fari
+    this.particelle = new Particelle(this.crowdUniforms.uTime, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 1.5, 0), 22);
+    this.scene.add(this.particelle.gruppo);
   }
 
   private buildFinal(): void {
@@ -927,6 +1032,9 @@ export class World {
     const sc = this.scene;
     if (!this.dayBackground && sc.background) this.dayBackground = sc.background as THREE.Texture;
     const sky = sc.getObjectByName('sky');
+    if (sky) (sky as THREE.Mesh).material = night ? this.nightSkyMat : this.skyMat;
+    if (this.fasci) this.fasci.visible = night;
+    if (this.particelle?.polvere) this.particelle.polvere.visible = night;
     if (night) {
       sc.background = null;
       if (sky) sky.visible = true;
@@ -939,7 +1047,7 @@ export class World {
       this.hemi.groundColor.set(0x2a2218);
       this.hemi.intensity = 0.35;
       this.sun.color.set(0xf4f1ff);
-      this.sun.intensity = 2.3;
+      this.sun.intensity = 1.75; // la sabbia di sera era chiara come di giorno
       this.sunOffset.set(-18, 110, 22); // i fari illuminano dall'alto
       this.floodHeadMat.color.set(0xfffbea);
       renderer.toneMappingExposure = 1.15;
@@ -991,6 +1099,12 @@ export class World {
   /** Quanto sta esultando il pubblico (0…1), per il brusio. */
   get cheerLevel(): number {
     return this.cheer;
+  }
+
+  /** Festa del vincitore: coriandoli nei colori del rione e boato del pubblico. */
+  festa(rione: RioneId): void {
+    this.particelle.festa(rione);
+    this.cheerCrowd(1);
   }
 
   cheerCrowd(amount = 1): void {
@@ -1048,6 +1162,7 @@ export class World {
     // folla: l'animazione è nella scheda video, qui si aggiornano solo tempo ed entusiasmo
     this.cheer = Math.max(0, this.cheer - dt * 0.5);
     this.crowdUniforms.uTime.value = this.t;
+    this.particelle?.aggiorna();
     this.crowdUniforms.uCheer.value = this.cheer;
     // polvere
     const arr = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
