@@ -9,6 +9,7 @@ import { horseOf } from '../horses';
 import type { RioneId } from '../rules';
 import type { Rione } from '../rioni';
 import { pbr } from './graphics';
+import { capelliVeri, ciuffo, mantelloVero, materialeCrini, ombraContatto, pelleVera } from './pelle';
 import { buildHorseTack } from './tack';
 import { casaccaTexture, lanceTexture } from './textures';
 import { yawFor } from './world';
@@ -265,6 +266,10 @@ export class Rider {
         }
       });
       this.root.add(model);
+      // ombra di contatto: anche dove l'ombra vera è sfocata o assente (telefono, lontano) il cavallo poggia a terra
+      const contatto = ombraContatto(info.height * 1.75, info.height * 0.62);
+      contatto.position.y = 0.025;
+      this.root.add(contatto);
       this.tintCoat(model);
       saddleY = info.height * (kind.realistic ? 0.62 : 0.7);
       if (kind.realistic) {
@@ -322,7 +327,8 @@ export class Rider {
    */
   private buildManeAndTail(model: THREE.Object3D): void {
     model.updateMatrixWorld(true);
-    const hair = new THREE.MeshStandardMaterial({ color: 0x15100c, roughness: 0.75, side: THREE.DoubleSide });
+    // crini veri: ciuffi di peli su piani incrociati (prima erano lamine e cilindri pieni, da lontano sembravano plastica)
+    const hair = (this.maneMat = materialeCrini(0x17110c));
     const addAlong = (bone: THREE.Bone, next: THREE.Object3D | null, geo: (len: number) => THREE.BufferGeometry) => {
       const ws = bone.getWorldScale(new THREE.Vector3());
       const a = bone.getWorldPosition(new THREE.Vector3());
@@ -335,7 +341,7 @@ export class Rider {
       m.scale.set(1 / ws.x, 1 / ws.y, 1 / ws.z);
       return m;
     };
-    // coda: ciocche coniche lungo le ossa della coda, l'ultima lunga fino ai garretti
+    // coda: un ciuffo per osso, sempre più largo; l'ultimo scende fino ai garretti e si apre in fondo
     const tail: THREE.Bone[] = [];
     for (let i = 1; i <= 5; i++) {
       const b = findBone(model, `DEF-tail.00${i}`);
@@ -343,27 +349,70 @@ export class Rider {
     }
     tail.forEach((b, i) => {
       const last = i === tail.length - 1;
-      addAlong(b, last ? null : tail[i + 1], (len) => {
-        const L = last ? 0.6 : len * 1.15;
-        const g = new THREE.CylinderGeometry(0.025 + i * 0.01, last ? 0.075 : 0.035 + i * 0.01, L, 10, 1, true);
-        g.translate(0, L / 2, 0);
-        return g;
-      });
+      addAlong(b, last ? null : tail[i + 1], (len) =>
+        last ? ciuffo(0.72, 0.12, 0.2, 4, -0.05) : ciuffo(len * 1.6, 0.07 + i * 0.02, 0.1 + i * 0.025, 3),
+      );
     });
-    // criniera: lamine sottili lungo il collo, dalla base alla cima di ogni osso
-    for (let i = 1; i <= 6; i++) {
-      const base = findBone(model, `DEF-mane_base.0${i}`);
-      const top = findBone(model, `DEF-mane_top.0${i}`);
-      if (!base) continue;
-      // criniera corta e tosata, come spesso si usa nelle giostre
-      addAlong(base, top, (len) => {
-        const h = len * 0.55 + 0.03;
-        const g = new THREE.BoxGeometry(0.05, h, 0.2);
-        g.translate(0, h / 2, 0);
+    // criniera: strisce di crini che partono dalla cresta del collo e ricadono su un lato. Costruite nel mondo (le ossa
+    // della criniera hanno assi poco utili), poi legate ciascuna al suo osso così seguono il collo nel galoppo.
+    // la cresta del collo, dal garrese alla nuca (nel file le ossa non sono in ordine); 06 è il ciuffo sulla fronte
+    const crest: THREE.Bone[] = [];
+    for (let i = 1; i <= 5; i++) {
+      const b = findBone(model, `DEF-mane_base.0${i}`);
+      if (b) crest.push(b);
+    }
+    // le strisce si legano alle ossa del collo (quelle della criniera oscillano troppo: le strisce volavano via)
+    const neck = ['DEF-neck.001', 'DEF-neck.002', 'DEF-neck.003', 'DEF-neck.004', 'DEF-head'].map((n) => findBone(model, n)).filter((b): b is THREE.Bone => !!b);
+    const head = findBone(model, 'DEF-head');
+    if (crest.length >= 2 && neck.length) {
+      const toLocal = (b: THREE.Object3D) => this.root.worldToLocal(b.getWorldPosition(new THREE.Vector3()));
+      crest.sort((x, y) => toLocal(x).z - toLocal(y).z);
+      const pts = crest.map((b) => b.getWorldPosition(new THREE.Vector3()));
+      const q = this.root.getWorldQuaternion(new THREE.Quaternion());
+      const side = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+      const up = new THREE.Vector3(0, 1, 0);
+      const nearest = (p: THREE.Vector3) => neck.reduce((best, b) => (b.getWorldPosition(new THREE.Vector3()).distanceTo(p) < best.getWorldPosition(new THREE.Vector3()).distanceTo(p) ? b : best));
+      const card = (a: THREE.Vector3, b: THREE.Vector3, h: number, lean: number) => {
+        // da a a b lungo la cresta, poi giù verso il lato (lean = quanto ricade di lato: 0 dritta, 1 tutta di lato)
+        const along = b.clone().sub(a);
+        const ext = along.clone().multiplyScalar(0.18);
+        const a2 = a.clone().sub(ext);
+        const b2 = b.clone().add(ext);
+        const d = up.clone().multiplyScalar(1 - lean * 1.6).addScaledVector(side, lean).normalize();
+        const n = side.clone().multiplyScalar(0.75).addScaledVector(up, 0.45).normalize();
+        const v = [a2, b2, b2.clone().addScaledVector(d, h), a2.clone().addScaledVector(d, h)];
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(v.flatMap((p) => [p.x, p.y, p.z]), 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+        g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 2, 3].flatMap(() => [n.x, n.y, n.z]), 3));
+        g.setIndex([0, 1, 2, 0, 2, 3]);
         return g;
-      });
+      };
+      // ciuffo sulla fronte, appena sotto le orecchie
+      const fore = findBone(model, 'DEF-mane_base.06');
+      if (fore && head) {
+        const f = fore.getWorldPosition(new THREE.Vector3());
+        const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+        const m = new THREE.Mesh(card(f.clone().addScaledVector(side, -0.05), f.clone().addScaledVector(side, 0.05), 0.12, 0), hair);
+        // ricade in avanti sulla fronte
+        const pos = m.geometry.attributes.position as THREE.BufferAttribute;
+        for (const i of [2, 3]) pos.setXYZ(i, pos.getX(i) + fwd.x * 0.1, f.y - 0.06, pos.getZ(i) + fwd.z * 0.1);
+        head.attach(m);
+      }
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        if (i + 1 >= pts.length) break;
+        const b = pts[i + 1];
+        const h = (0.17 + 0.05 * Math.sin((i / pts.length) * Math.PI)); // più lunga a metà collo
+        for (const [hh, lean] of [[h, 0.85], [h * 0.45, 0.55]] as const) {
+          const m = new THREE.Mesh(card(a, b, hh, lean), hair);
+          m.castShadow = true;
+          nearest(a.clone().lerp(b, 0.5)).attach(m); // senza genitore la striscia è già nelle coordinate del mondo
+        }
+      }
     }
   }
+
 
   /** Due ossa della schiena del cavallo (davanti e dietro la sella): da qui si legge come si muove il dorso. */
   private findBack(): void {
@@ -571,7 +620,11 @@ export class Rider {
       } else if (n.includes('shoes')) {
         m.color.set(0x2a2a2a);
         m.roughness = 0.35;
-      } else if (n.includes('short02') || n.includes('eyebrow') || n.includes('eyelash')) {
+      } else if (n.includes('body')) {
+        pelleVera(m);
+      } else if (n.includes('short02')) {
+        capelliVeri(mesh, m);
+      } else if (n.includes('eyebrow') || n.includes('eyelash')) {
         m.transparent = true;
         m.alphaTest = 0.35;
         m.depthWrite = true;
@@ -871,13 +924,17 @@ export class Rider {
 
   /** Materiali del mantello con il loro colore di partenza (per cambiare cavallo senza rifare il modello). */
   private coatMats: { mat: THREE.MeshStandardMaterial; base: THREE.Color }[] = [];
+  /** Criniera e coda del cavallo realistico. */
+  private maneMat: THREE.MeshStandardMaterial | null = null;
 
   /** Prepara il mantello del cavallo: materiali propri, poi il colore del cavallo scelto. */
   private tintCoat(model: THREE.Object3D): void {
     model.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh || Array.isArray(m.material)) return;
-      const mat = (m.material as THREE.MeshStandardMaterial).clone();
+      const orig = m.material as THREE.MeshStandardMaterial;
+      // il mantello vero (pelo con velo di luce); finimenti e occhi restano com'erano
+      const mat = this.kind?.realistic && orig.name === 'horse_coat' ? mantelloVero(orig) : orig.clone();
       m.material = mat;
       this.coatMats.push({ mat, base: mat.color.clone() });
     });
@@ -889,6 +946,9 @@ export class Rider {
     const [r, g, b] = horseOf(this.rione.id as RioneId).tint;
     const t = new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace); // valori pensati in sRGB
     for (const { mat, base } of this.coatMats) mat.color.copy(base).multiply(t);
+    // crini: neri per bai, morelli e isabella; nei sauri dello stesso colore del mantello, un po' più chiari
+    const sauro = r > 1 && b < 0.8;
+    this.maneMat?.color.set(sauro ? new THREE.Color().setRGB(r * 0.42, g * 0.26, b * 0.16, THREE.SRGBColorSpace) : 0x17110c);
   }
 
   /** Posizione nel mondo della punta della lancia. */

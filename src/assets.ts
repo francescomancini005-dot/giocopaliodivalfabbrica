@@ -2,9 +2,11 @@
 // Con grafica Leggera (telefoni) i file pesanti non si scaricano: si prendono solo se si passa ad Alta o Ultra.
 import type * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import type { RioneId } from './rules';
 import { MOBILE } from './three/graphics';
+import type { Figura } from './three/spettatori';
 
 export const assets = {
   stemmi: {} as Partial<Record<RioneId, HTMLImageElement>>,
@@ -14,7 +16,26 @@ export const assets = {
   riderReal: null as GLTF | null, // cavaliere realistico (MakeHuman/MPFB, CC0), usato con grafica Alta e Ultra
   sky: null as THREE.DataTexture | null, // foto a 360° del cielo (Poly Haven, CC0)
   skyHigh: false, // true quando il cielo è quello a 2k
+  /** Persone vere (MPFB, versione leggera, dal Palio de Bastioli) per la gente vicina alla pista: solo sul computer. */
+  figure: {} as Partial<Record<Figura, GLTF>>,
 };
+
+const FIGURE: Figura[] = ['uomo', 'uomo2', 'uomo3', 'donna', 'donna2', 'donna3'];
+
+/** Le sei figure del pubblico vicino (circa 360 KB in tutto). Se non arrivano, resta il pubblico semplice. */
+function loadFigure(): Promise<unknown> {
+  return Promise.all(
+    FIGURE.map((f) =>
+      new GLTFLoader()
+        .setMeshoptDecoder(MeshoptDecoder) // i file sono compressi (meshopt)
+        .loadAsync(`${import.meta.env.BASE_URL}models/atleta-${f}-lontano.glb`)
+        .then((g) => {
+          assets.figure[f] = g;
+        })
+        .catch((e) => console.warn('figura del pubblico non caricata', f, e)),
+    ),
+  );
+}
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -52,6 +73,7 @@ export async function loadAssets(progress: (p: number) => void, heavy: boolean):
     loadSky(heavy).finally(tick),
   ];
   if (heavy) jobs.push(loadHorseReal().finally(tick), loadRiderReal().finally(tick));
+  if (!MOBILE) jobs.push(loadFigure());
   await Promise.all(jobs);
 }
 

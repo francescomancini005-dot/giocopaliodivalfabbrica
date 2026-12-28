@@ -24,7 +24,7 @@ import { EyeBlend, EyeCam, getAimView } from '../three/eyecam';
 import { acquirePerson, releasePerson, type FieldPerson } from '../three/people';
 import { acquireRider, releaseRider, type Rider } from '../three/rider';
 import { RING_VIS } from '../three/world';
-import { COL, H, SANS, W, drawButton, drawFlagCount, drawPenaltyPopup, drawShield, parchment, pressButtons, text, type Button } from '../ui';
+import { COL, H, SANS, W, drawButton, drawFlagCount, drawPenaltyPopup, drawShield, parchment, pressButtons, text, type Button, fascia, pieno, daTastiera } from '../ui';
 import { EndScene } from './end';
 import { CagePath, cageFidget, fidgetPose, pushOutOfCages } from '../cage';
 
@@ -1048,7 +1048,7 @@ export class DuelScene implements Scene {
 
   down(x: number, y: number): void {
     if (this.phase === 'pause') pressButtons(this.buttons, x, y);
-    else if (!this.ready && x >= 0) pressButtons([this.autoBtn], x, y);
+    else if (!this.ready && !daTastiera(x)) pressButtons([this.autoBtn], x, y);
     // in gara Spazio e Invio sono i tasti dei due giocatori: li legge keyboardActions
   }
 
@@ -1079,7 +1079,7 @@ export class DuelScene implements Scene {
   /** Riquadro "Chi usa cosa?" prima del primo via. */
   private drawClaim(g: CanvasRenderingContext2D): void {
     g.fillStyle = 'rgba(12,8,5,0.55)';
-    g.fillRect(0, 0, W, H);
+    pieno(g);
     parchment(g, 150, 110, 660, 330);
     text(g, 'Chi usa cosa?', W / 2, 152, 28, { align: 'center', weight: 'bold' });
     text(g, 'Premete il vostro tasto: ✕ sul vostro controller, oppure Spazio (W A S D) o Invio (frecce)', W / 2, 180, 13, { align: 'center', font: SANS, color: COL.ink });
@@ -1127,7 +1127,7 @@ export class DuelScene implements Scene {
     }
     if (this.outcome && this.phase === 'outcome' && this.pilots.every((p) => !p.aim)) {
       g.fillStyle = 'rgba(12,8,5,0.75)';
-      g.fillRect(0, 96, W, 44);
+      fascia(g, 96, 44);
       text(g, this.outcome.text, W / 2, 126, 24, { color: '#ffe27a', align: 'center', weight: 'bold', shadow: true, font: SANS });
     }
     if (this.phase === 'pause') {

@@ -23,4 +23,5 @@ export default defineConfig({
   base: './',
   server: { host: true, port: 5173 },
   plugins: [swVersion()],
+  define: { __VERSIONE__: JSON.stringify(new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date())) },
 });

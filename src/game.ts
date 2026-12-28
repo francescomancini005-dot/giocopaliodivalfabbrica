@@ -1,21 +1,22 @@
 import * as THREE from 'three';
 import { Sfx } from './audio';
 import { assets, loadHeavyAssets } from './assets';
+import { Sfocatura } from './sfocatura';
 import { MOBILE, PostFX, applySky, loadQuality, loadTimeOfDay, markRisky, markSafe, saveQuality, saveTimeOfDay, setNotice, type Quality, type TimeOfDay } from './three/graphics';
 import { horseSettings } from './three/rider';
 import { masterPad, padLabel, pollPad, takeDisconnects, type PadButton, type PadPress } from './gamepad';
 import { getAimView, setAimView } from './three/eyecam';
-import { input, joyEnd, joyMove, joyStart, keyAllowed, type ControlSource } from './input';
+import { input, joyEnd, joyMove, joyStart, keyAllowed, posizionaComandi, type ControlSource } from './input';
 import { World } from './three/world';
 import type { Tournament } from './tournament';
 import type { RioneId } from './rules';
-import { COL, H, SANS, SERIF, W, drawButton, ornament, parchment, pressButtons, text, uiFocus, type Button } from './ui';
+import { COL, H, SANS, SERIF, TASTO, W, daTastiera, drawButton, ornament, parchment, pieno, pressButtons, schermo, text, uiFocus, type Button } from './ui';
 
 export interface Scene {
   update(dt: number): void;
   /** Disegno 2D sopra la scena 3D (menu, HUD). */
   draw(g: CanvasRenderingContext2D): void;
-  /** Tocco/clic in coordinate di gioco; (-1, -1) = tasto Spazio/Invio. */
+  /** Tocco/clic in coordinate di gioco; (TASTO, TASTO) = tasto Spazio/Invio. */
   down(x: number, y: number): void;
   up(): void;
   /** true durante corse e sfide: lì la risoluzione si cambia solo se la fluidità crolla. */
@@ -53,6 +54,8 @@ const ACTION_KEYS = new Set(['Space', 'Enter']);
 
 /** Sotto questa risoluzione non si scende (sotto lo 0,8 l'immagine diventa troppo impastata). */
 const PR_FLOOR = 0.8;
+/** Pixel disegnati al massimo in grafica Alta e Leggera (1920 × 1080). */
+const PIXEL_MAX = 1920 * 1080;
 
 export class Game {
   scene!: Scene;
@@ -67,6 +70,8 @@ export class Game {
   private maxPR = 1;
   private pr = 1;
   private perf = { acc: 0, frames: 0, worst: 0, fps: 60, ms: 16, show: false, timer: 0 };
+  /** Com'è andata l'ultima volta che si è abbassata la risoluzione (vedi trackPerformance). */
+  private riduzione = { prima: 0, inutili: 0, da: 1, ferma: false };
   /** Pixel reali per unità di gioco (per i disegni 2D in cache). */
   rs = 1;
   private readonly g: CanvasRenderingContext2D;
@@ -76,7 +81,8 @@ export class Game {
   constructor(gl: HTMLCanvasElement, private readonly ui: HTMLCanvasElement) {
     this.wrap = gl.parentElement!;
     this.g = ui.getContext('2d')!;
-    this.renderer = new THREE.WebGLRenderer({ canvas: gl, antialias: true, powerPreference: 'high-performance' });
+    // sul computer i bordi li leviga l'ultimo passaggio (PostFX): qui sarebbe lavoro doppio
+    this.renderer = new THREE.WebGLRenderer({ canvas: gl, antialias: MOBILE, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -85,10 +91,8 @@ export class Game {
     window.addEventListener('resize', () => this.resize());
     this.resize();
 
-    const toGame = (e: PointerEvent) => {
-      const r = ui.getBoundingClientRect();
-      return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
-    };
+    // da pixel dello schermo a coordinate di gioco (il campo 960×540 è al centro, il resto ai lati)
+    const toGame = (e: MouseEvent) => ({ x: e.clientX / this.scala + schermo.intero.x0, y: e.clientY / this.scala + schermo.intero.y0 });
     // se la scheda video "si arrende" (memoria finita), si torna a Leggera invece di restare bloccati
     gl.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
@@ -102,7 +106,7 @@ export class Game {
     ui.addEventListener('pointerdown', (e) => {
       // per il mouse NON blocchiamo l'evento: altrimenti il browser non genera più i "mousedown" (clic e tasto destro)
       if (e.pointerType !== 'mouse') e.preventDefault();
-      // tre tocchi veloci nell'angolo in alto a sinistra: contatore FPS (come il tasto F sul computer)
+      // tre tocchi veloci nell'angolo in alto a sinistra: contatore FPS (come il tasto F2 sul computer)
       {
         const q = toGame(e);
         if (q.x < 90 && q.y < 60) {
@@ -139,10 +143,7 @@ export class Game {
         joyMove(e.pointerId, p.x, p.y);
       }
     });
-    const mouseGame = (e: MouseEvent) => {
-      const r = ui.getBoundingClientRect();
-      return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
-    };
+    const mouseGame = toGame;
     window.addEventListener('mousemove', (e) => {
       input.mouse = mouseGame(e);
     });
@@ -173,12 +174,12 @@ export class Game {
       this.sfx.unlock();
       input.padActive = false;
       input.keys.add(e.code);
-      if (e.code === 'KeyF') this.perf.show = !this.perf.show; // contatore FPS
+      if (e.code === 'F2' || e.code === 'KeyF') this.perf.show = !this.perf.show; // contatore FPS
       if (e.code === 'Escape' || e.code === 'KeyP') {
         this.togglePause();
         return;
       }
-      if (ACTION_KEYS.has(e.code) && (this.paused || keyAllowed(e.code))) this.press(-1, -1);
+      if (ACTION_KEYS.has(e.code) && (this.paused || keyAllowed(e.code))) this.press(TASTO, TASTO);
     });
     window.addEventListener('keyup', (e) => {
       input.keys.delete(e.code);
@@ -208,6 +209,7 @@ export class Game {
     applySky(this.renderer, this.world.scene, assets.sky);
     this.world.setTimeOfDay(this.timeOfDay, this.renderer);
     this.setQuality(this.quality);
+    this.aspetto();
   }
 
   /**
@@ -261,7 +263,10 @@ export class Game {
         }
       });
     }
+    // su uno schermo grande i pixel sono già tanti: in Alta non se ne disegnano più di quelli di uno schermo Full HD
+    if (!ultra) this.maxPR = Math.min(this.maxPR, Math.max(PR_FLOOR, Math.sqrt(PIXEL_MAX / (this.cssSize.w * this.cssSize.h))));
     this.pr = this.maxPR;
+    this.riduzione = { prima: 0, inutili: 0, da: this.pr, ferma: false };
     this.applyPixelRatio();
     this.postfx?.dispose();
     // effetti a schermo intero (bagliore, ombre di contatto, sfocatura) solo in Ultra: ognuno ridisegna tutto lo schermo
@@ -271,7 +276,10 @@ export class Game {
       ? new PostFX(this.renderer, this.world.scene, this.world.camera, this.cssSize.w, this.cssSize.h, { ssao: true, bloom: 0.12, speed: true })
       : q === 'alta' && !MOBILE
         ? new PostFX(this.renderer, this.world.scene, this.world.camera, this.cssSize.w, this.cssSize.h, { ssao: false, bloom: 0.08, speed: false })
-        : null;
+        : MOBILE
+          ? null
+          : // Leggera sul computer: solo il passaggio finale (bordi levigati e colore), che costa pochissimo
+            new PostFX(this.renderer, this.world.scene, this.world.camera, this.cssSize.w, this.cssSize.h, { ssao: false, bloom: 0, speed: false });
     this.warmUp();
   }
 
@@ -297,8 +305,19 @@ export class Game {
     p.worst = 0;
     // mai durante il rallentatore: cambiare risoluzione costa un attimo e si sentirebbe proprio al bersaglio
     if (document.visibilityState !== 'visible' || !this.world || this.world.focus !== null) return;
-    const tooSlow = this.scene.racing ? avg > 1 / 30 : avg > 1 / 45;
-    if (tooSlow && this.pr > PR_FLOOR) {
+    const r = this.riduzione;
+    if (r.prima && avg > r.prima * 0.96) {
+      // la risoluzione più bassa non ha aiutato: il limite è altrove (schermo a 30 Hz, risparmio energetico, processore)
+      if (++r.inutili >= 2) {
+        this.pr = r.da;
+        r.ferma = true;
+        this.applyPixelRatio();
+      }
+    } else if (r.prima) r.inutili = 0;
+    r.prima = 0;
+    if (avg > 1 / 55 && this.pr > PR_FLOOR && !r.ferma) {
+      if (!r.inutili) r.da = this.pr;
+      r.prima = avg;
       this.pr = Math.max(PR_FLOOR, Math.round((this.pr - 0.1) * 100) / 100);
       this.applyPixelRatio();
     } else if (!this.scene.racing && avg < 1 / 57 && this.pr < this.maxPR) {
@@ -323,14 +342,22 @@ export class Game {
     return c;
   }
 
+  /** Il nome della scheda video, mostrato con F2: serve a capire quanta grafica può reggere. */
+  private get schedaVideo(): string {
+    const gl = this.renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  }
+
   private drawPerf(g: CanvasRenderingContext2D): void {
     const p = this.perf;
     g.fillStyle = 'rgba(0,0,0,0.6)';
-    g.fillRect(W / 2 - 150, 92, 300, 24);
+    g.fillRect(W / 2 - 190, 92, 380, 42);
     const col = p.fps >= 55 ? '#7dff8a' : p.fps >= 40 ? '#ffd27a' : '#ff6b6b';
     text(g, `${p.fps} FPS · ${p.ms} ms · picco ${Math.round(p.timer)} ms · ris. ${this.pr.toFixed(2)} · ${this.quality.toUpperCase()}${MOBILE ? ' TEL' : ''}`, W / 2, 104, 13, {
       color: col, align: 'center', baseline: 'middle', font: SANS, weight: 'bold',
     });
+    text(g, `v. ${__VERSIONE__} · ${this.schedaVideo}`, W / 2, 122, 11, { color: '#fff', align: 'center', baseline: 'middle', font: SANS, maxWidth: 370 });
   }
 
   private cornerTaps: number[] = [];
@@ -350,7 +377,10 @@ export class Game {
   private pauseNotice = '';
   /** Come tornare al menu principale (lo imposta main.ts). */
   menuFactory: (() => Scene) | null = null;
-  private static readonly PAUSE_BTN = { x: 12, y: 58, w: 44, h: 36 };
+  /** Il pulsante ❚❚, in alto a sinistra: sui telefoni lunghi segue il bordo (fuori dalla tacca). */
+  private static get PAUSE_BTN(): { x: number; y: number; w: number; h: number } {
+    return { x: Math.max(schermo.sicura.x0, schermo.intero.x0 * 0.8) + 12, y: 58, w: 44, h: 36 };
+  }
 
   /** Mette in pausa o riprende. */
   togglePause(): void {
@@ -409,7 +439,7 @@ export class Game {
 
   private drawPause(g: CanvasRenderingContext2D): void {
     g.fillStyle = 'rgba(8,5,3,0.62)';
-    g.fillRect(0, 0, W, H);
+    pieno(g);
     const h = this.pauseButtons.length * 60 + 130;
     parchment(g, W / 2 - 200, 100, 400, h);
     text(g, 'PAUSA', W / 2, 152, 34, { color: COL.gold, align: 'center', weight: '700', spacing: 3 });
@@ -463,12 +493,12 @@ export class Game {
   /** Smista un tocco/clic: menu di pausa, pulsante ❚❚ o la scena. */
   private press(x: number, y: number): void {
     // appena cambiata schermata, un tocco "rimasto indietro" non deve premere i nuovi pulsanti
-    if (x >= 0 && this.sceneT < 0.45) return;
+    if (!daTastiera(x) && this.sceneT < 0.45) return;
     if (this.paused) {
       pressButtons(this.pauseButtons, x, y);
       return;
     }
-    if (this.scene.racing && x >= 0 && this.onPauseButton(x, y)) {
+    if (this.scene.racing && !daTastiera(x) && this.onPauseButton(x, y)) {
       this.togglePause();
       return;
     }
@@ -481,12 +511,30 @@ export class Game {
    * Schermo diviso: ogni riquadro con la sua telecamera, senza effetti a schermo intero.
    * Le ombre si calcolano una volta sola per fotogramma (servono a tutte e due le inquadrature).
    */
-  private renderSplit(views: SplitView[]): void {
+  private renderSplit(campo: SplitView[]): void {
     const r = this.renderer;
+    // i riquadri sono pensati sul campo 960×540: sullo schermo intero restano lì (ai lati, bande nere)
+    const { x0, y0, x1, y1 } = schermo.intero;
+    const views = campo.map((v) => ({ ...v, x: (v.x * W - x0) / (x1 - x0), y: (v.y * H - y0) / (y1 - y0), w: (v.w * W) / (x1 - x0), h: (v.h * H) / (y1 - y0) }));
+    if (this.postfx) {
+      // con il passaggio finale: bordi levigati e colore anche nello schermo diviso
+      const auto = r.shadowMap.autoUpdate;
+      this.postfx.renderRiquadri(views, (i) => {
+        const v = views[i];
+        v.camera.aspect = (v.w * this.cssSize.w) / Math.max(1, v.h * this.cssSize.h);
+        v.camera.updateProjectionMatrix();
+        r.shadowMap.autoUpdate = i === 0; // le ombre una volta sola per fotogramma
+        r.render(this.world.scene, v.camera);
+      });
+      r.shadowMap.autoUpdate = auto;
+      return;
+    }
     const { w: cw, h: ch } = this.cssSize;
     const auto = r.shadowMap.autoUpdate;
     r.shadowMap.autoUpdate = false;
     r.shadowMap.needsUpdate = true;
+    r.setScissorTest(false);
+    r.clear(); // fuori dai riquadri: nero
     r.setScissorTest(true);
     for (const v of views) {
       const x = Math.round(v.x * cw);
@@ -521,9 +569,9 @@ export class Game {
         this.sfx.unlock();
         const f = uiFocus.focused;
         if (f && this.padTargets.includes(f)) this.press(f.x + f.w / 2, f.y + f.h / 2);
-        else if (!this.paused && !this.scene.aiming) this.press(-1, -1);
+        else if (!this.paused && !this.scene.aiming) this.press(TASTO, TASTO);
       } else if (k === 'square') {
-        if (!this.paused && this.scene.aiming) this.press(-1, -1);
+        if (!this.paused && this.scene.aiming) this.press(TASTO, TASTO);
       }
     }
   }
@@ -584,21 +632,48 @@ export class Game {
     });
   }
 
+  /** Pixel dello schermo per unità di gioco. */
+  private scala = 1;
+
   private resize(): void {
-    const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
-    const cssW = Math.floor(W * scale);
-    const cssH = Math.floor(H * scale);
-    this.wrap.style.width = `${cssW}px`;
-    this.wrap.style.height = `${cssH}px`;
-    const uiDpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.ui.style.width = `${cssW}px`;
-    this.ui.style.height = `${cssH}px`;
-    this.ui.width = Math.round(cssW * uiDpr);
-    this.ui.height = Math.round(cssH * uiDpr);
-    this.rs = Math.round(scale * uiDpr * 100) / 100;
-    this.cssSize = { w: cssW, h: cssH };
+    // la scena 3D riempie tutto lo schermo; menu e scritte stanno in un riquadro 960×540 al centro, e ciò che avanza ai
+    // lati (i telefoni sono più larghi, i tablet più alti) mostra ancora la scena
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const k = Math.min(w / W, h / H);
+    this.scala = k;
+    const mx = (w / k - W) / 2;
+    const my = (h / k - H) / 2;
+    // bordi da lasciare liberi (tacca, angoli tondi, barra di iPhone): li dice il browser
+    const m = getComputedStyle(this.wrap);
+    const [mt, mr, mb, ml] = [m.paddingTop, m.paddingRight, m.paddingBottom, m.paddingLeft].map((v) => (parseFloat(v) || 0) / k);
+    schermo.intero = { x0: -mx, y0: -my, x1: W + mx, y1: H + my };
+    schermo.sicura = { x0: ml - mx, y0: mt - my, x1: W + mx - mr, y1: H + my - mb };
+    posizionaComandi(schermo.sicura);
+    const uiDpr = Math.min(window.devicePixelRatio || 1, MOBILE ? 1.6 : 2);
+    this.ui.style.width = `${w}px`;
+    this.ui.style.height = `${h}px`;
+    this.ui.width = Math.round(w * uiDpr);
+    this.ui.height = Math.round(h * uiDpr);
+    this.rs = Math.round(k * uiDpr * 100) / 100;
+    this.cssSize = { w, h };
     this.applyPixelRatio();
+    this.aspetto();
   }
+
+  /** La telecamera del mondo prende le proporzioni dello schermo. */
+  private aspetto(): void {
+    if (!this.world) return;
+    const aspect = this.cssSize.w / Math.max(1, this.cssSize.h);
+    this.world.camera.aspect = aspect;
+    // schermi più alti di 16:9 (tablet): si allarga in altezza invece di tagliare i lati dell'inquadratura
+    this.world.camera.zoom = Math.min(1, aspect / (16 / 9));
+    this.world.camera.updateProjectionMatrix();
+  }
+
+  /** Velo sfocato del rallentatore al bersaglio, quando la sfocatura vera (solo Ultra) non c'è. */
+  private velo: Sfocatura | null = null;
+  private veloK = 0;
 
   private sdt = 1 / 60;
   private fade = 0; // dissolvenza dal nero dopo un cambio di schermata
@@ -625,6 +700,10 @@ export class Game {
     if (this.world) {
       this.world.update(this.paused ? 0 : dt);
       const views = this.scene.views?.() ?? null;
+      // al bersaglio lo sfondo si sfoca: in Ultra lo fa la post-produzione, altrimenti un velo del browser (quasi gratis)
+      const vuole = !views && this.world.focus !== null && this.quality !== 'ultra' ? 1 : 0;
+      this.veloK += (vuole - this.veloK) * Math.min(1, dt * 6);
+      if (this.veloK > 0.01 || this.velo) (this.velo ??= new Sfocatura(1)).mostra([this.veloK]);
       if (views) {
         this.renderSplit(views);
       } else if (this.postfx) {
@@ -638,10 +717,12 @@ export class Game {
       }
     }
     const g = this.g;
-    g.setTransform(this.ui.width / W, 0, 0, this.ui.height / H, 0, 0);
-    g.clearRect(0, 0, W, H);
+    // coordinate di gioco: il campo 960×540 al centro dello schermo
+    const px = this.ui.width / this.cssSize.w;
+    g.setTransform(this.scala * px, 0, 0, this.scala * px, -schermo.intero.x0 * this.scala * px, -schermo.intero.y0 * this.scala * px);
+    g.clearRect(schermo.intero.x0 - 1, schermo.intero.y0 - 1, schermo.intero.x1 - schermo.intero.x0 + 2, schermo.intero.y1 - schermo.intero.y0 + 2);
     // vignettatura leggera disegnata sul livello dell'interfaccia (quasi gratis) quando non ci sono gli effetti Ultra
-    if (this.world && !this.postfx && this.quality === 'alta') g.drawImage(this.vignette(), 0, 0, W, H);
+    if (this.world && !this.postfx && this.quality === 'alta') g.drawImage(this.vignette(), schermo.intero.x0, schermo.intero.y0, schermo.intero.x1 - schermo.intero.x0, schermo.intero.y1 - schermo.intero.y0);
     uiFocus.drawn = [];
     this.scene.draw(g);
     const nScene = uiFocus.drawn.length;
@@ -656,7 +737,7 @@ export class Game {
     }
     if (this.fade > 0) {
       g.fillStyle = `rgba(8,5,3,${Math.min(1, this.fade / 0.35)})`;
-      g.fillRect(0, 0, W, H);
+      pieno(g);
       this.fade = Math.max(0, this.fade - dt);
     }
     if (this.perf.show) this.drawPerf(g);
@@ -666,7 +747,7 @@ export class Game {
 
   private drawRotateHint(g: CanvasRenderingContext2D): void {
     g.fillStyle = 'rgba(20,12,6,0.94)';
-    g.fillRect(0, 0, W, H);
+    pieno(g);
     text(g, '↻', W / 2, H / 2 - 40, 120, { color: COL.gold, align: 'center', baseline: 'middle', font: SERIF });
     text(g, 'Gira il telefono in orizzontale', W / 2, H / 2 + 70, 44, { color: COL.parchment, align: 'center', weight: 'bold' });
   }

@@ -7,6 +7,34 @@ import type { Emblem, Rione } from './rioni';
 
 export const W = 960;
 export const H = 540;
+
+/**
+ * Lo schermo in coordinate di gioco. Il campo 960×540 sta sempre al centro; su telefoni più lunghi (o tablet più alti)
+ * si vede anche ciò che sta fuori. "sicura" esclude tacca e angoli: lì si ancorano pulsanti e scritte.
+ */
+export const schermo = {
+  intero: { x0: 0, y0: 0, x1: W, y1: H },
+  sicura: { x0: 0, y0: 0, x1: W, y1: H },
+};
+
+/** Riempie tutto lo schermo, anche fuori dal campo 960×540, con il colore (o il gradiente) attuale. */
+export function pieno(g: CanvasRenderingContext2D): void {
+  const { x0, y0, x1, y1 } = schermo.intero;
+  g.fillRect(x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2);
+}
+
+/** Una striscia orizzontale da bordo a bordo dello schermo (barre in alto, fasce). */
+export function fascia(g: CanvasRenderingContext2D, y: number, h: number): void {
+  const { x0, y0, x1 } = schermo.intero;
+  const top = y <= 0 ? y0 - 1 : y; // attaccata in cima: arriva fino al bordo vero
+  g.fillRect(x0 - 1, top, x1 - x0 + 2, y + h - top);
+}
+
+/** Da coordinate della telecamera (-1…1, dopo project()) a coordinate di gioco, sullo schermo intero. */
+export function daTelecamera(p: { x: number; y: number }): { x: number; y: number } {
+  const { x0, y0, x1, y1 } = schermo.intero;
+  return { x: x0 + ((p.x + 1) / 2) * (x1 - x0), y: y0 + ((1 - p.y) / 2) * (y1 - y0) };
+}
 export const SERIF = '"Cinzel", "Palatino Linotype", Palatino, Georgia, serif';
 export const SANS = '"Barlow Condensed", "Arial Narrow", system-ui, "Segoe UI", Roboto, sans-serif';
 
@@ -37,9 +65,14 @@ export function hitButton(b: Button, x: number, y: number): boolean {
   return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
 }
 
-/** Gestisce un tocco sui pulsanti; con tastiera (x < 0) preme il pulsante principale. */
+/** Coordinate finte di Spazio/Invio (e ✕ senza pulsante scelto): lontanissime, perché sui telefoni lunghi i tocchi veri
+ * ai bordi hanno x negativa. */
+export const TASTO = -1e6;
+export const daTastiera = (x: number): boolean => x <= TASTO / 2;
+
+/** Gestisce un tocco sui pulsanti; con tastiera (TASTO) preme il pulsante principale. */
 export function pressButtons(buttons: Button[], x: number, y: number): boolean {
-  const b = x < 0 ? buttons.find((b) => b.primary) ?? buttons[0] : buttons.find((b) => hitButton(b, x, y));
+  const b = daTastiera(x) ? buttons.find((b) => b.primary) ?? buttons[0] : buttons.find((b) => hitButton(b, x, y));
   if (b) {
     b.onClick();
     return true;
@@ -267,7 +300,7 @@ export function hudBar(g: CanvasRenderingContext2D, h = 46): void {
   gr.addColorStop(0, 'rgba(12,8,5,0.92)');
   gr.addColorStop(1, 'rgba(22,15,10,0.78)');
   g.fillStyle = gr;
-  g.fillRect(0, 0, W, h);
+  fascia(g, 0, h);
   const line = g.createLinearGradient(0, 0, W, 0);
   line.addColorStop(0, 'rgba(226,184,74,0)');
   line.addColorStop(0.5, 'rgba(226,184,74,0.9)');

@@ -23,7 +23,7 @@
       html, body { margin: 0; height: 100%; background: #120d09; overflow: hidden; }
       body { display: flex; align-items: center; justify-content: center; touch-action: none;
              user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-      #wrap { position: relative; }
+      #wrap { position: fixed; inset: 0; box-sizing: border-box; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
       #wrap canvas { position: absolute; left: 0; top: 0; display: block; touch-action: none; }
     </style>
   </head>

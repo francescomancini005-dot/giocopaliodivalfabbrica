@@ -6,7 +6,7 @@ import { horseOf } from '../horses';
 import { RIONI } from '../rioni';
 import { RING_SPECS, scoreRun, type RunResult } from '../rules';
 import { PROVE, isHuman, playerTag, type Tournament } from '../tournament';
-import { COL, H, SANS, W, drawButton, drawShield, parchment, pressButtons, text, type Button } from '../ui';
+import { COL, SANS, W, drawButton, drawShield, parchment, pressButtons, text, type Button, pieno } from '../ui';
 import { RunScene } from './run';
 import { StandingsScene } from './standings';
 
@@ -97,7 +97,7 @@ export class ProvaScene implements Scene {
   draw(g: CanvasRenderingContext2D): void {
     const t = this.t;
     g.fillStyle = 'rgba(20,12,6,0.35)';
-    g.fillRect(0, 0, W, H);
+    pieno(g);
     parchment(g, 140, 40, 680, 470);
     text(g, `Prova ${t.prova + 1} di 4`, W / 2, 84, 18, { align: 'center', color: COL.goldDark, font: SANS, weight: 'bold' });
     text(g, PROVE[t.prova].label, W / 2, 120, 32, { align: 'center', weight: 'bold' });

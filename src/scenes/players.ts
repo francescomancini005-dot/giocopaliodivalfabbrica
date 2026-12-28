@@ -7,7 +7,7 @@ import { STABLE, chooseHorse, horseBars, horseIndex, type HorseStats } from '../
 import { input, sameSource, type ControlSource } from '../input';
 import { RIONI, RIONE_IDS } from '../rioni';
 import type { RioneId } from '../rules';
-import { COL, H, SANS, W, drawButton, drawShield, hitButton, ornament, pressButtons, text, type Button } from '../ui';
+import { COL, H, SANS, W, drawButton, drawShield, hitButton, ornament, pressButtons, text, type Button, pieno, daTastiera } from '../ui';
 
 type Step = 'join' | 'rione' | 'cavallo' | 'pronto';
 
@@ -226,7 +226,7 @@ export class PlayersScene implements Scene {
   }
 
   down(x: number, y: number): void {
-    if (x < 0) return; // Spazio e Invio li legge pollKeys (servono a capire quale metà della tastiera)
+    if (daTastiera(x)) return; // Spazio e Invio li legge pollKeys (servono a capire quale metà della tastiera)
     for (const h of this.hits) {
       if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) {
         h.act();
@@ -244,7 +244,7 @@ export class PlayersScene implements Scene {
 
   draw(g: CanvasRenderingContext2D): void {
     g.fillStyle = 'rgba(8,5,3,0.72)';
-    g.fillRect(0, 0, W, H);
+    pieno(g);
     text(g, this.title.toUpperCase(), W / 2, 40, 26, { color: COL.gold, align: 'center', weight: '700', spacing: 2, shadow: true });
     ornament(g, W / 2, 54, 380);
     text(g, this.two ? 'OGNUNO SCEGLIE CON IL SUO CONTROLLER (O LA SUA METÀ DI TASTIERA) IL RIONE E IL CAVALLO' : 'SCEGLI IL RIONE, POI IL CAVALLO', W / 2, 74, 12, { color: COL.parchment, align: 'center', font: SANS, weight: '600', spacing: 2 });
@@ -258,7 +258,7 @@ export class PlayersScene implements Scene {
     if (this.two && this.seats.some((s) => s.step === 'join')) drawButton(g, this.autoBtn);
     if (this.readyT >= 0) {
       g.fillStyle = 'rgba(8,5,3,0.55)';
-      g.fillRect(0, 0, W, H);
+      pieno(g);
       text(g, 'IN SELLA!', W / 2, H / 2 + 10, 54, { color: COL.gold, align: 'center', weight: '700', spacing: 4, shadow: true });
     }
   }
