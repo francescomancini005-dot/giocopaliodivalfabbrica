@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Sfx } from './audio';
 import { assets, loadHeavyAssets } from './assets';
+import { Sfocatura } from './sfocatura';
 import { MOBILE, PostFX, applySky, loadQuality, loadTimeOfDay, markRisky, markSafe, saveQuality, saveTimeOfDay, setNotice, type Quality, type TimeOfDay } from './three/graphics';
 import { horseSettings } from './three/rider';
 import { masterPad, padLabel, pollPad, takeDisconnects, type PadButton, type PadPress } from './gamepad';
@@ -670,6 +671,10 @@ export class Game {
     this.world.camera.updateProjectionMatrix();
   }
 
+  /** Velo sfocato del rallentatore al bersaglio, quando la sfocatura vera (solo Ultra) non c'è. */
+  private velo: Sfocatura | null = null;
+  private veloK = 0;
+
   private sdt = 1 / 60;
   private fade = 0; // dissolvenza dal nero dopo un cambio di schermata
 
@@ -695,6 +700,10 @@ export class Game {
     if (this.world) {
       this.world.update(this.paused ? 0 : dt);
       const views = this.scene.views?.() ?? null;
+      // al bersaglio lo sfondo si sfoca: in Ultra lo fa la post-produzione, altrimenti un velo del browser (quasi gratis)
+      const vuole = !views && this.world.focus !== null && this.quality !== 'ultra' ? 1 : 0;
+      this.veloK += (vuole - this.veloK) * Math.min(1, dt * 6);
+      if (this.veloK > 0.01 || this.velo) (this.velo ??= new Sfocatura(1)).mostra([this.veloK]);
       if (views) {
         this.renderSplit(views);
       } else if (this.postfx) {

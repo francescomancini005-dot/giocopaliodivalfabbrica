@@ -6,7 +6,7 @@ import { input } from '../input';
 import { RIONI, RIONE_IDS } from '../rioni';
 import type { RioneId } from '../rules';
 import { loadAlbo, newTournament } from '../tournament';
-import { COL, H, SANS, W, drawButton, drawShield, ornament, pressButtons, text, type Button, pieno } from '../ui';
+import { COL, SANS, W, hitButton, pieno, pressButtons, schermo, text, uiFocus, type Button } from '../ui';
 import { DuelScene } from './duel';
 import { DuoPracticeScene } from './duo';
 import { FinalScene } from './final';
@@ -14,20 +14,60 @@ import { ProvaScene } from './prova';
 import { RunScene } from './run';
 import { QUALITIES, takeNotice } from '../three/graphics';
 import { DIFF, DIFFICULTIES, getDifficulty, setDifficulty } from '../difficulty';
-import { STABLE } from '../horses';
 import { PadTestScene } from './padtest';
 import { PlayersScene, type StartFn } from './players';
 import { acquireRider, pooledRiders, releaseRider } from '../three/rider';
 import { acquirePerson, releasePerson, type Role } from '../three/people';
 
+/** Le tessere del menu (stile console): ognuna ha la sua foto del gioco, che riempie lo sfondo quando è scelta. */
+type TesseraId = 'palio' | 'anelli' | 'saracino' | 'scontro';
+interface Tessera {
+  id: TesseraId;
+  nome: string;
+  testo: string;
+  nota: string;
+}
+const TESSERE: Tessera[] = [
+  { id: 'palio', nome: 'Palio completo', testo: 'Anelli, Saracino, Anelli, Saracino: i primi due rioni vanno allo Scontro Diretto. Vince chi arriva a due prove.', nota: 'tutto di seguito, circa 10 minuti' },
+  { id: 'anelli', nome: 'Anelli', testo: 'Due giri di pista: al primo si infilano i tre anelli con la lancia, il secondo è solo velocità.', nota: 'allenamento su una prova' },
+  { id: 'saracino', nome: 'Saracino', testo: 'Al galoppo contro il Saracino: colpisci lo scudo nel punto giusto, poi via verso il traguardo.', nota: 'allenamento su una prova' },
+  { id: 'scontro', nome: 'Scontro Diretto', testo: 'Due cavalieri, due gabbie, un bersaglio da 7 cm al centro. Chi lo colpisce per primo vince la prova.', nota: 'allenamento sulla finale' },
+];
+
+/** Foto delle tessere (in public/copertine): si scaricano una volta e restano. */
+const foto = new Map<string, HTMLImageElement>();
+function immagine(id: string): HTMLImageElement | null {
+  let i = foto.get(id);
+  if (!i) {
+    i = new Image();
+    i.src = `${import.meta.env.BASE_URL}copertine/${id}.webp`;
+    foto.set(id, i);
+  }
+  return i.complete && i.naturalWidth > 0 ? i : null;
+}
+
+/** L'ultima tessera guardata: tornando al menu si riparte da lì. */
+let ultima = 0;
+
+const LARGA = 172;
+const ALTA = 104;
+const PASSO = LARGA + 16;
+const FILA_Y = 392;
+
 export class TitleScene implements Scene {
   /** Il rione dell'ultima partita (si propone per primo nella schermata dei giocatori). */
   private readonly selected: RioneId;
   private t = 0;
-  private readonly buttons: Button[];
   private readonly albo = loadAlbo();
   private notice = takeNotice();
   private noticeT = 0;
+  private scelta = ultima;
+  /** Dissolvenza tra la foto di prima e quella nuova (0,7 s). */
+  private prima: TesseraId | null = null;
+  private cambioT = 9;
+  private readonly tessere: Button[];
+  private readonly gioca: Button;
+  private readonly opzioni: Button[];
 
   constructor(private readonly game: Game, selected: RioneId = 'pedicino') {
     this.selected = selected;
@@ -36,50 +76,72 @@ export class TitleScene implements Scene {
     game.inPalio = false;
     game.controls = [null, null];
     game.world.setMode('menu');
-    const bw = 176;
-    const bx = (i: number) => W / 2 - (3 * bw + 2 * 16) / 2 + i * (bw + 16);
-    this.buttons = [
-      // il Palio completo: quattro prove di qualificazione e Scontro Diretto, tutto di seguito
-      { x: W / 2 - 160, y: 404, w: 320, h: 50, label: 'Palio completo', primary: true, onClick: () => this.choose('Palio completo', (a, b) => this.startPalio(a, b)) },
-      // allenamento su una sola prova
-      { x: bx(0), y: 484, w: bw, h: 36, label: 'Anelli', onClick: () => this.choose(this.practiceLabel('Anelli'), (a, b) => this.practiceRun('anelli', a, b)) },
-      { x: bx(1), y: 484, w: bw, h: 36, label: 'Saracino', onClick: () => this.choose(this.practiceLabel('Saracino'), (a, b) => this.practiceRun('saracino', a, b)) },
-      { x: bx(2), y: 484, w: bw, h: 36, label: 'Scontro Diretto', onClick: () => this.choose(this.practiceLabel('Scontro Diretto'), (a, b) => this.practiceFinal(a, b)) },
+    for (const t of TESSERE) immagine(t.id);
+    this.tessere = TESSERE.map((t, i) => ({
+      x: 0, y: FILA_Y, w: LARGA, h: ALTA, label: t.nome,
+      // un tocco sceglie la tessera, il secondo (o ✕ / Invio) la avvia
+      onClick: () => (this.scelta === i ? this.avvia() : this.guarda(i)),
+    }));
+    this.gioca = { x: 0, y: 312, w: 190, h: 46, label: 'Gioca', primary: true, onClick: () => this.avvia() };
+    this.opzioni = [
       {
-        x: W - 186, y: 14, w: 172, h: 30, label: this.qualityLabel(),
+        x: 0, y: 22, w: 0, h: 30, label: this.qualityLabel(),
         onClick: () => {
           const next = QUALITIES[(QUALITIES.indexOf(this.game.quality) + 1) % QUALITIES.length];
           this.game.setQuality(next);
-          this.buttons[4].label = this.qualityLabel();
+          this.opzioni[0].label = this.qualityLabel();
         },
       },
       {
-        x: W - 186, y: 50, w: 172, h: 30, label: this.diffLabel(),
+        x: 0, y: 22, w: 0, h: 30, label: this.diffLabel(),
         onClick: () => {
           setDifficulty(DIFFICULTIES[(DIFFICULTIES.indexOf(getDifficulty()) + 1) % DIFFICULTIES.length]);
-          this.buttons[5].label = this.diffLabel();
+          this.opzioni[1].label = this.diffLabel();
         },
       },
       {
-        x: W - 186, y: 86, w: 172, h: 30, label: this.todLabel(),
+        x: 0, y: 22, w: 0, h: 30, label: this.todLabel(),
         onClick: () => {
           this.game.setTimeOfDay(this.game.timeOfDay === 'giorno' ? 'sera' : 'giorno');
-          this.buttons[6].label = this.todLabel();
+          this.opzioni[2].label = this.todLabel();
         },
       },
       {
-        x: W - 186, y: 122, w: 172, h: 30, label: this.playersLabel(),
+        x: 0, y: 22, w: 0, h: 30, label: this.playersLabel(),
         onClick: () => {
           this.game.player2 = this.game.player2 ? null : RIONE_IDS.find((r) => r !== this.selected)!;
-          this.buttons[7].label = this.playersLabel();
+          this.opzioni[3].label = this.playersLabel();
         },
       },
       // pagina di prova dei controller (solo sul computer)
       {
-        x: W - 186, y: 158, w: 172, h: 30, label: 'Prova controller',
+        x: 0, y: 22, w: 0, h: 30, label: 'Prova controller',
         onClick: () => this.game.go(new PadTestScene(this.game, () => this.game.go(new TitleScene(this.game, this.selected)))),
       },
     ];
+  }
+
+  private guarda(i: number): void {
+    if (i === this.scelta || !TESSERE[i]) return;
+    this.prima = TESSERE[this.scelta].id;
+    this.scelta = ultima = i;
+    this.cambioT = 0;
+    this.game.sfx.beep(false);
+  }
+
+  private avvia(): void {
+    const t = TESSERE[this.scelta].id;
+    if (t === 'palio') this.choose('Palio completo', (a, b) => this.startPalio(a, b));
+    else if (t === 'anelli') this.choose(this.practiceLabel('Anelli'), (a, b) => this.practiceRun('anelli', a, b));
+    else if (t === 'saracino') this.choose(this.practiceLabel('Saracino'), (a, b) => this.practiceRun('saracino', a, b));
+    else this.choose(this.practiceLabel('Scontro Diretto'), (a, b) => this.practiceFinal(a, b));
+  }
+
+  /** I pulsanti attivi adesso (si disegnano e si premono questi). */
+  private visibleButtons(): Button[] {
+    // sul telefono niente gioco in 2 e niente prova dei controller
+    const opz = input.touchUI ? this.opzioni.slice(0, 3) : this.opzioni;
+    return [this.gioca, ...this.tessere, ...opz];
   }
 
   private get two(): boolean {
@@ -90,11 +152,6 @@ export class TitleScene implements Scene {
     return `${this.two ? 'Allenamento in 2' : 'Allenamento'} · ${prova}`;
   }
 
-  /** I pulsanti attivi adesso (si disegnano e si premono questi). */
-  private visibleButtons(): Button[] {
-    // sul telefono niente gioco in 2 e niente prova dei controller
-    return input.touchUI ? this.buttons.slice(0, 7) : this.buttons;
-  }
 
   /** Dopo la modalità: la schermata dove ognuno sceglie rione e cavallo (e, in 2, il suo controller). */
   private choose(label: string, run: StartFn): void {
@@ -196,136 +253,175 @@ export class TitleScene implements Scene {
 
   update(dt: number): void {
     this.t += dt;
+    this.cambioT += dt;
     this.prepare(dt);
     if (this.notice) {
       this.noticeT += dt;
       if (this.noticeT > 7) this.notice = null;
     }
     this.game.world.orbit(performance.now() / 1000);
+    // con il controller la tessera scelta segue il riquadro di selezione
+    const f = uiFocus.focused;
+    const i = f ? this.tessere.indexOf(f as Button) : -1;
+    if (i >= 0 && input.padActive) this.guarda(i);
+    // con la tastiera: frecce a destra e a sinistra
+    for (const [k, d] of [['ArrowRight', 1], ['ArrowLeft', -1]] as const) {
+      const giu = input.keys.has(k);
+      if (giu && !this.tasti.has(k)) this.guarda(Math.max(0, Math.min(TESSERE.length - 1, this.scelta + d)));
+      if (giu) this.tasti.add(k);
+      else this.tasti.delete(k);
+    }
   }
+  private readonly tasti = new Set<string>();
 
-  private cardX(i: number): number {
-    return W / 2 + (i - 1) * 196;
+  /** Una foto che copre tutto lo schermo (si taglia ai lati o sopra e sotto, mai deformata). */
+  private copri(g: CanvasRenderingContext2D, img: HTMLImageElement, alpha: number): void {
+    const { x0, y0, x1, y1 } = schermo.intero;
+    const w = x1 - x0;
+    const h = y1 - y0;
+    const k = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+    const iw = img.naturalWidth * k;
+    const ih = img.naturalHeight * k;
+    // un lentissimo avvicinamento, come nelle console
+    const z = 1 + Math.min(1, this.cambioT / 20) * 0.04;
+    g.save();
+    g.globalAlpha = alpha;
+    g.drawImage(img, x0 + (w - iw * z) / 2, y0 + (h - ih * z) / 2, iw * z, ih * z);
+    g.restore();
   }
 
   draw(g: CanvasRenderingContext2D): void {
-    // il campo 3D resta visibile: si scurisce solo dietro le scritte
-    const top = g.createLinearGradient(0, 0, 0, H);
-    top.addColorStop(0, 'rgba(8,5,3,0.78)');
-    top.addColorStop(0.28, 'rgba(8,5,3,0.25)');
-    top.addColorStop(0.62, 'rgba(8,5,3,0.35)');
-    top.addColorStop(1, 'rgba(8,5,3,0.9)');
-    g.fillStyle = top;
+    const { x0, y1 } = schermo.intero;
+    const sx0 = schermo.sicura.x0;
+    const sx1 = schermo.sicura.x1;
+    // sfondo: la foto della tessera scelta (sopra la scena 3D, che resta finché la foto non arriva)
+    const ora = immagine(TESSERE[this.scelta].id);
+    const k = Math.min(1, this.cambioT / 0.7);
+    const vecchia = this.prima ? immagine(this.prima) : null;
+    if (vecchia && k < 1) this.copri(g, vecchia, 1);
+    if (ora) this.copri(g, ora, vecchia ? k * k * (3 - 2 * k) : 1);
+    // nero e oro: si scurisce a sinistra (dove ci sono le scritte) e in basso (dove c'è la fila)
+    const sin = g.createLinearGradient(x0, 0, sx0 + 620, 0);
+    sin.addColorStop(0, 'rgba(6,4,2,0.92)');
+    sin.addColorStop(0.55, 'rgba(6,4,2,0.6)');
+    sin.addColorStop(1, 'rgba(6,4,2,0)');
+    g.fillStyle = sin;
+    pieno(g);
+    const giu = g.createLinearGradient(0, 300, 0, y1);
+    giu.addColorStop(0, 'rgba(6,4,2,0)');
+    giu.addColorStop(0.45, 'rgba(6,4,2,0.75)');
+    giu.addColorStop(1, 'rgba(6,4,2,0.95)');
+    g.fillStyle = giu;
     pieno(g);
 
-    // titolo
-    text(g, 'PALIO DI VALFABBRICA', W / 2, 62, 40, { color: COL.gold, align: 'center', weight: '700', shadow: true, spacing: 2 });
-    ornament(g, W / 2, 80, 420);
-    text(g, 'GIOSTRA D’ITALIA · LA SFIDA DEI TRE RIONI', W / 2, 104, 13, { color: COL.parchment, align: 'center', font: SANS, weight: '600', spacing: 4, shadow: true });
+    // in alto a sinistra il nome del gioco
+    const L = sx0 + 48;
+    text(g, 'PALIO DI VALFABBRICA', L, 46, 22, { color: COL.gold, weight: '700', spacing: 2, shadow: true });
+    text(g, 'GIOSTRA D’ITALIA · LA SFIDA DEI TRE RIONI', L, 66, 11, { color: COL.parchment, font: SANS, weight: '600', spacing: 3.5, shadow: true });
 
-    // i tre rioni come drappi (si scelgono dopo, insieme al cavallo)
-    RIONE_IDS.forEach((id, i) => this.drawCard(g, id, this.cardX(i)));
-    const vis = this.visibleButtons();
-    for (const b of vis) drawButton(g, b);
-    if (this.two) {
-      text(g, 'GIOCO IN 2', 20, 172, 15, { color: COL.gold, font: SANS, weight: '800', spacing: 2, shadow: true });
-      ['Scegli cosa giocare:', 'poi ognuno entra con il', 'suo controller e sceglie', 'rione e cavallo'].forEach((tp, i) =>
-        text(g, tp, 20, 196 + i * 18, 12, { color: COL.parchment, font: SANS, shadow: true }),
-      );
+    // in alto a destra le impostazioni: pillole piccole
+    const opz = input.touchUI ? this.opzioni.slice(0, 3) : this.opzioni;
+    let px = sx1 - 24;
+    g.save();
+    g.font = `600 14px ${SANS}`;
+    for (let i = opz.length - 1; i >= 0; i--) {
+      const b = opz[i];
+      b.w = Math.ceil(g.measureText(b.label).width) + 30;
+      px -= b.w;
+      b.x = px;
+      px -= 8;
     }
+    g.restore();
+    for (const b of opz) pillola(g, b, false);
+
+    // la tessera scelta: titolo grande, cosa si fa, quanto dura
+    const t = TESSERE[this.scelta];
+    const entra = Math.min(1, this.cambioT / 0.35);
+    g.save();
+    g.globalAlpha = entra;
+    const dx = (1 - entra) * -14;
+    text(g, t.nome.toUpperCase(), L + dx, 170, 44, { color: COL.gold, weight: '700', shadow: true, spacing: 1 });
+    righe(g, t.testo, L + dx, 206, 440, 17, COL.parchment);
+    let ny = 206 + 3 * 24;
+    if (t.id === 'palio') {
+      const vinti = RIONE_IDS.map((id) => `${RIONI[id].name} ${this.albo[id] ?? 0}`).join(' · ');
+      text(g, `PALII VINTI · ${vinti}`, L + dx, ny, 12, { color: COL.goldDark, font: SANS, weight: '700', spacing: 1.5 });
+      ny += 20;
+    }
+    text(g, t.nota, L + dx, ny, 13, { color: 'rgba(244,233,210,0.6)', font: SANS, weight: '600' });
+    g.restore();
+
+    // il pulsante per giocare, e in 2 come si entra
+    this.gioca.x = L;
+    this.gioca.label = this.two ? 'Gioca in 2' : 'Gioca';
+    pillola(g, this.gioca, true);
+    if (this.two) text(g, 'poi ognuno entra con il suo controller e sceglie rione e cavallo', L + 206, 341, 13, { color: COL.parchment, font: SANS, weight: '600', shadow: true });
+
+    // la fila delle tessere, in basso
+    this.tessere.forEach((b, i) => {
+      b.x = L + i * PASSO;
+      this.tessera(g, b, TESSERE[i], i === this.scelta);
+    });
+
     if (input.pad.connected) {
-      text(g, '🎮 Controller collegato · croce o levetta per muoverti · ✕ conferma · ○ indietro', 16, 30, 12, { color: COL.parchment, font: SANS, weight: '600', shadow: true });
+      text(g, 'Controller collegato · croce o levetta per muoverti · ✕ conferma · ○ indietro', L, y1 - 14, 12, { color: 'rgba(244,233,210,0.7)', font: SANS, weight: '600' });
+    } else {
     }
+    text(g, 'Gioco amatoriale non ufficiale, fatto dagli amici del Rione Pedicino', sx1 - 24, 72, 10, { align: 'right', color: 'rgba(255,255,255,0.45)', font: SANS });
     if (this.notice) {
       g.save();
       g.globalAlpha = Math.min(1, 7 - this.noticeT);
-      g.fillStyle = 'rgba(120,20,20,0.9)';
+      g.fillStyle = 'rgba(120,20,20,0.92)';
       g.beginPath();
-      g.roundRect(W / 2 - 300, 118, 600, 30, 8);
+      g.roundRect(W / 2 - 300, 84, 600, 30, 15);
       g.fill();
-      text(g, this.notice, W / 2, 138, 14, { color: '#fff', align: 'center', font: SANS, weight: '600' });
+      text(g, this.notice, W / 2, 104, 14, { color: '#fff', align: 'center', font: SANS, weight: '600' });
       g.restore();
     }
-    {
-      text(g, 'ANELLI · SARACINO · ANELLI · SARACINO, POI I PRIMI DUE ALLO SCONTRO DIRETTO', W / 2, 470, 11, { color: COL.dim, align: 'center', font: SANS, weight: '600', spacing: 1.5 });
-      text(g, 'ALLENAMENTO', 60, 506, 13, { color: COL.goldDark, font: SANS, weight: '700', spacing: 2, align: 'left' });
-    }
-    text(g, 'Gioco amatoriale non ufficiale, fatto dagli amici del Rione Pedicino', W / 2, 534, 10, { align: 'center', color: 'rgba(255,255,255,0.45)', font: SANS });
   }
 
-  /** Drappo del rione: stoffa nei colori del rione, stemma, nome, cavallo. Quello scelto è più grande e illuminato. */
-  private drawCard(g: CanvasRenderingContext2D, id: RioneId, cx: number): void {
-    const r = RIONI[id];
-    const sel = id === this.selected;
-    const w = sel ? 176 : 160;
-    const h = sel ? 262 : 240;
-    const x = cx - w / 2;
-    const y = (sel ? 124 : 134) + (sel ? Math.sin(this.t * 2) * 2 : 0);
+  /** Una tessera: la foto, il nome sotto; quella scelta è più grande, con la cornice d'oro e un alone. */
+  private tessera(g: CanvasRenderingContext2D, b: Button, t: Tessera, sel: boolean): void {
+    uiFocus.drawn.push(b);
+    const fuoco = input.padActive && uiFocus.focused === b;
+    const sopra = !input.touchUI && !input.padActive && hitButton(b, input.mouse.x, input.mouse.y);
+    const s = sel ? 1.08 : sopra ? 1.03 : 1;
+    const w = b.w * s;
+    const h = b.h * s;
+    const x = b.x + (b.w - w) / 2;
+    const y = b.y + b.h - h;
     g.save();
-    // forma del drappo: rettangolo con la punta in basso
-    const path = () => {
-      g.beginPath();
-      g.moveTo(x, y);
-      g.lineTo(x + w, y);
-      g.lineTo(x + w, y + h - 26);
-      g.lineTo(cx, y + h);
-      g.lineTo(x, y + h - 26);
-      g.closePath();
-    };
-    g.shadowColor = sel ? 'rgba(226,184,74,0.55)' : 'rgba(0,0,0,0.6)';
-    g.shadowBlur = sel ? 26 : 14;
-    g.shadowOffsetY = sel ? 0 : 6;
-    path();
-    const gr = g.createLinearGradient(x, y, x, y + h);
-    gr.addColorStop(0, r.primary);
-    gr.addColorStop(1, shade(r.primary, -0.55));
-    g.fillStyle = gr;
+    g.shadowColor = sel ? 'rgba(226,184,74,0.5)' : 'rgba(0,0,0,0.6)';
+    g.shadowBlur = sel ? 24 : 10;
+    g.beginPath();
+    g.roundRect(x, y, w, h, 10);
+    g.fillStyle = '#1a120a';
     g.fill();
     g.shadowColor = 'transparent';
-    g.save();
     g.clip();
-    // pieghe della stoffa
-    for (let k = 0; k < 5; k++) {
-      const fx = x + (w / 5) * (k + 0.5);
-      const fg = g.createLinearGradient(fx - 18, 0, fx + 18, 0);
-      fg.addColorStop(0, 'rgba(0,0,0,0)');
-      fg.addColorStop(0.5, 'rgba(255,255,255,0.08)');
-      fg.addColorStop(1, 'rgba(0,0,0,0.12)');
-      g.fillStyle = fg;
-      g.fillRect(fx - 18, y, 36, h);
+    const img = immagine(t.id);
+    if (img) {
+      const k = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+      g.globalAlpha = sel ? 1 : 0.72;
+      g.drawImage(img, x + (w - img.naturalWidth * k) / 2, y + (h - img.naturalHeight * k) / 2, img.naturalWidth * k, img.naturalHeight * k);
+      g.globalAlpha = 1;
     }
-    // fascia scura in basso per leggere le scritte
-    const fade = g.createLinearGradient(0, y + h * 0.45, 0, y + h);
-    fade.addColorStop(0, 'rgba(0,0,0,0)');
-    fade.addColorStop(1, 'rgba(0,0,0,0.75)');
-    g.fillStyle = fade;
-    g.fillRect(x, y, w, h);
     g.restore();
-    // bordo nel colore secondario e filo d'oro
-    path();
-    g.lineWidth = 4;
-    g.strokeStyle = r.secondary;
-    g.stroke();
-    path();
-    g.lineWidth = sel ? 2 : 1;
-    g.strokeStyle = sel ? '#ffe39a' : 'rgba(226,184,74,0.8)';
-    g.stroke();
-    // asta in cima
-    g.fillStyle = '#c9a24a';
-    g.fillRect(x - 8, y - 6, w + 16, 6);
+    g.save();
     g.beginPath();
-    g.arc(x - 10, y - 3, 5, 0, Math.PI * 2);
-    g.arc(x + w + 10, y - 3, 5, 0, Math.PI * 2);
-    g.fill();
-    // stemma, nome, cavallo
-    drawShield(g, cx, y + 70, sel ? 86 : 76, r);
-    text(g, r.name.toUpperCase(), cx, y + 146, sel ? 22 : 20, { color: '#ffffff', align: 'center', weight: '700', shadow: true });
-    text(g, r.zone.toUpperCase(), cx, y + 165, 10, { color: 'rgba(255,255,255,0.7)', align: 'center', font: SANS, weight: '600', spacing: 2 });
-    const [h1, h2] = STABLE[id];
-    text(g, 'CAVALLI', cx, y + 190, 11, { color: COL.gold, align: 'center', font: SANS, weight: '700', spacing: 2, shadow: true });
-    text(g, `${h1.name} · ${h2.name}`, cx, y + 207, 13, { color: 'rgba(255,255,255,0.88)', align: 'center', font: SANS, weight: '600', maxWidth: w - 20 });
-    if (this.albo[id]) text(g, `${this.albo[id]} PALII VINTI`, cx, y + 226, 10, { color: COL.goldDark, align: 'center', font: SANS, weight: '700', spacing: 1.5 });
+    g.roundRect(x, y, w, h, 10);
+    g.lineWidth = sel ? 3 : 1;
+    g.strokeStyle = sel ? '#f0cc6a' : 'rgba(226,184,74,0.35)';
+    g.stroke();
+    if (fuoco) {
+      g.beginPath();
+      g.roundRect(x - 5, y - 5, w + 10, h + 10, 14);
+      g.lineWidth = 2;
+      g.strokeStyle = '#fff3c4';
+      g.stroke();
+    }
     g.restore();
+    text(g, t.nome, b.x + b.w / 2, b.y + b.h + 22, sel ? 15 : 13, { color: sel ? COL.gold : 'rgba(244,233,210,0.7)', align: 'center', font: SANS, weight: '700', spacing: 1 });
   }
 
   down(x: number, y: number): void {
@@ -336,12 +432,50 @@ export class TitleScene implements Scene {
 
 }
 
-/** Schiarisce (k > 0) o scurisce (k < 0) un colore esadecimale. */
-function shade(hex: string, k: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  const f = (c: number) => Math.round(k < 0 ? c * (1 + k) : c + (255 - c) * k);
-  const r = f((n >> 16) & 255);
-  const g = f((n >> 8) & 255);
-  const b = f(n & 255);
-  return `rgb(${r},${g},${b})`;
+/** Pulsante a pillola: oro pieno (principale) o vetro scuro con filo d'oro, come nei menu delle console. */
+function pillola(g: CanvasRenderingContext2D, b: Button, principale: boolean): void {
+  uiFocus.drawn.push(b);
+  const fuoco = input.padActive && uiFocus.focused === b;
+  const sopra = fuoco || (!input.touchUI && !input.padActive && hitButton(b, input.mouse.x, input.mouse.y));
+  g.save();
+  g.beginPath();
+  g.roundRect(b.x, b.y, b.w, b.h, b.h / 2);
+  if (principale) {
+    const gr = g.createLinearGradient(0, b.y, 0, b.y + b.h);
+    gr.addColorStop(0, sopra ? '#ffe9a3' : '#f3d27a');
+    gr.addColorStop(1, sopra ? '#e0b043' : '#c99a2e');
+    g.fillStyle = gr;
+    g.shadowColor = 'rgba(226,184,74,0.45)';
+    g.shadowBlur = sopra ? 22 : 12;
+  } else {
+    g.fillStyle = sopra ? 'rgba(60,44,24,0.82)' : 'rgba(14,10,6,0.62)';
+  }
+  g.fill();
+  g.shadowColor = 'transparent';
+  g.lineWidth = fuoco ? 2.5 : 1;
+  g.strokeStyle = principale ? (fuoco ? '#fff3c4' : 'rgba(122,85,18,0.9)') : fuoco ? '#fff3c4' : sopra ? '#f0cc6a' : 'rgba(226,184,74,0.55)';
+  g.stroke();
+  g.restore();
+  text(g, principale ? b.label.toUpperCase() : b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, principale ? 18 : 14, {
+    color: principale ? '#21160a' : COL.parchment, align: 'center', baseline: 'middle', font: SANS, weight: principale ? '800' : '600', spacing: principale ? 2 : 0.5,
+  });
+}
+
+/** Testo su più righe (a capo sulle parole), largo al massimo w. */
+function righe(g: CanvasRenderingContext2D, s: string, x: number, y: number, w: number, size: number, color: string): void {
+  g.save();
+  g.font = `500 ${size * 1.08}px ${SANS}`;
+  const parole = s.split(' ');
+  let riga = '';
+  let n = 0;
+  for (const p of parole) {
+    const prova = riga ? `${riga} ${p}` : p;
+    if (g.measureText(prova).width > w && riga) {
+      text(g, riga, x, y + n * 24, size, { color, font: SANS, weight: '500', shadow: true });
+      riga = p;
+      n++;
+    } else riga = prova;
+  }
+  if (riga) text(g, riga, x, y + n * 24, size, { color, font: SANS, weight: '500', shadow: true });
+  g.restore();
 }
