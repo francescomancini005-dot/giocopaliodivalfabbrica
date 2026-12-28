@@ -6,7 +6,7 @@ import { input } from '../input';
 import { RIONI, RIONE_IDS } from '../rioni';
 import type { RioneId } from '../rules';
 import { loadAlbo, newTournament } from '../tournament';
-import { COL, H, SANS, W, drawButton, drawShield, ornament, pressButtons, text, type Button } from '../ui';
+import { COL, H, SANS, W, drawButton, drawShield, ornament, pressButtons, text, type Button, pieno } from '../ui';
 import { DuelScene } from './duel';
 import { DuoPracticeScene } from './duo';
 import { FinalScene } from './final';
@@ -216,7 +216,7 @@ export class TitleScene implements Scene {
     top.addColorStop(0.62, 'rgba(8,5,3,0.35)');
     top.addColorStop(1, 'rgba(8,5,3,0.9)');
     g.fillStyle = top;
-    g.fillRect(0, 0, W, H);
+    pieno(g);
 
     // titolo
     text(g, 'PALIO DI VALFABBRICA', W / 2, 62, 40, { color: COL.gold, align: 'center', weight: '700', shadow: true, spacing: 2 });

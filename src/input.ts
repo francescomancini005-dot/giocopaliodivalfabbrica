@@ -17,7 +17,7 @@ export const input = {
   keys: new Set<string>(),
   pointers: new Map<number, { x: number; y: number }>(),
   touchUI: typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches,
-  mouse: { x: -1, y: -1 }, // posizione del mouse (coordinate di gioco)
+  mouse: { x: -1e6, y: -1e6 }, // posizione del mouse (coordinate di gioco; -1e6 = ancora sconosciuta)
   mouseAim: false, // tasto destro premuto: si mira con il mouse
   /** Joystick sul telefono: compare dove si appoggia il pollice nella metà sinistra dello schermo. */
   joy: { active: false, id: -1, ox: 0, oy: 0, x: 0, y: 0 },
@@ -50,7 +50,7 @@ const JOY_R = 62; // raggio del joystick (coordinate di gioco)
 
 /** Inizio del joystick: tocco nella metà sinistra (non sui pulsanti a destra). */
 export function joyStart(id: number, x: number, y: number): boolean {
-  if (!input.touchUI || !input.joyEnabled || input.joy.active || x > 430 || y < 70) return false;
+  if (!input.touchUI || !input.joyEnabled || input.joy.active || x > 430 || y < 70) return false; // (anche più a sinistra del campo, sui telefoni lunghi)
   Object.assign(input.joy, { active: true, id, ox: x, oy: y, x: 0, y: 0 });
   return true;
 }
@@ -93,6 +93,19 @@ export const TOUCH = {
   hit: { x: 735, y: 325, r: 60 } as Circle, // COLPISCI: compare solo mentre si mira
 };
 
+const TOUCH_BASE = Object.fromEntries(Object.entries(TOUCH).map(([k, c]) => [k, { ...c }])) as Record<keyof typeof TOUCH, Circle>;
+/** Di quanto i comandi si spostano verso i bordi sui telefoni più lunghi di 16:9 (dove sta il pollice). */
+let rientro = 0;
+
+/** Sposta pulsanti e levetta verso i bordi dello schermo (da chiamare quando cambia la misura). */
+export function posizionaComandi(sicura: { x0: number; x1: number }): void {
+  rientro = Math.max(0, Math.min(-sicura.x0, sicura.x1 - 960) * 0.8 - 8);
+  for (const k of Object.keys(TOUCH) as (keyof typeof TOUCH)[]) {
+    const b = TOUCH_BASE[k];
+    TOUCH[k].x = b.x + (b.x > 480 ? rientro : -rientro);
+  }
+}
+
 function inCircle(c: Circle): boolean {
   for (const p of input.pointers.values()) if (Math.hypot(p.x - c.x, p.y - c.y) <= c.r * 1.15) return true;
   return false;
@@ -128,7 +141,7 @@ export function readControls(): Controls {
  * col mouse il clic sinistro ovunque, con la tastiera SPAZIO/INVIO (x < 0).
  */
 export function isShotTap(x: number, y: number): boolean {
-  if (x < 0 || !input.touchUI) return true;
+  if (x < -1e5 || !input.touchUI) return true;
   return Math.hypot(x - TOUCH.hit.x, y - TOUCH.hit.y) <= TOUCH.hit.r * 1.3;
 }
 
@@ -143,7 +156,7 @@ export function isOnDriveButton(x: number, y: number): boolean {
 /** Il joystick: base trasparente dove si è appoggiato il pollice e pomello che segue il dito. */
 function drawJoystick(g: CanvasRenderingContext2D): void {
   const j = input.joy;
-  const ox = j.active ? j.ox : 140;
+  const ox = j.active ? j.ox : 140 - rientro;
   const oy = j.active ? j.oy : 430;
   g.save();
   g.globalAlpha = j.active ? 0.85 : 0.45;

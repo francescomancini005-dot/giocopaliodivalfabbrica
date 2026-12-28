@@ -30,7 +30,7 @@ import { drawAimLens } from '../aimlens';
 import { IMPACT_DUR, impactScale, impactView } from '../three/impactcam';
 import { EyeBlend, EyeCam, getAimView } from '../three/eyecam';
 import { RING_OFFSET, RING_VIS, SAR_DISK_OFFSET, SAR_DISK_VIS, trackPos } from '../three/world';
-import { COL, H, SANS, W, drawEdgeWarning, drawFlagCount, drawPenaltyPopup, hudBar, drawButton, drawShield, parchment, pressButtons, text, type Button } from '../ui';
+import { COL, H, SANS, W, drawEdgeWarning, drawFlagCount, drawPenaltyPopup, hudBar, drawButton, drawShield, parchment, pressButtons, text, type Button, daTelecamera, fascia, pieno } from '../ui';
 
 // valori del cavallo "medio": ogni rione li moltiplica per le caratteristiche del suo cavallo
 const VMAX = 13.4; // due giri perfetti a tutto gas ≈ 34,5 s; una buona corsa vera 35–36 s (al Palio di solito 37)
@@ -1158,7 +1158,7 @@ export class RunScene implements Scene {
     for (const p of this.popups) {
       v.set(p.x, 1.5, p.z).project(cam);
       if (v.z > 1) continue;
-      drawPenaltyPopup(g, ((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H, p.t);
+      { const q = daTelecamera(v); drawPenaltyPopup(g, q.x, q.y, p.t); }
     }
   }
 
@@ -1204,7 +1204,7 @@ export class RunScene implements Scene {
   private drawReplay(g: CanvasRenderingContext2D): void {
     // bande nere da cinema e scritta REPLAY
     g.fillStyle = '#000';
-    g.fillRect(0, 0, W, 44);
+    fascia(g, 0, 44);
     g.fillRect(0, H - 44, W, 44);
     g.fillStyle = Math.sin(this.replayT * 6) > 0 ? '#e53935' : '#7a1010';
     g.beginPath();
@@ -1236,7 +1236,7 @@ export class RunScene implements Scene {
     gr.addColorStop(0, 'rgba(0,0,0,0)');
     gr.addColorStop(1, 'rgba(0,0,0,0.45)');
     g.fillStyle = gr;
-    g.fillRect(0, 0, W, H);
+    pieno(g);
     g.fillStyle = 'rgba(25,16,8,0.8)';
     g.beginPath();
     g.roundRect(W / 2 - 230, 54, 460, 34, 10);
@@ -1245,8 +1245,7 @@ export class RunScene implements Scene {
     if (!a.resolved) this.drawDistance(g, a);
     if (!a.resolved) {
       const p = this.tipWorld(a).project(this.game.world.camera);
-      const x = ((p.x + 1) / 2) * W;
-      const y = ((1 - p.y) / 2) * H;
+      const { x, y } = daTelecamera(p);
       // verde nel momento di calma della falcata: è l'attimo giusto per colpire
       const calm = a.feel.calmNow;
       const rr = 8 + 6 * a.feel.env * (1 - 0.4 * a.feel.focus);

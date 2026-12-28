@@ -443,6 +443,8 @@ export class PostFX {
   renderRiquadri(riquadri: { x: number; y: number; w: number; h: number }[], disegna: (i: number) => void): void {
     const r = this.renderer;
     const t = this.composer.readBuffer;
+    r.setRenderTarget(t);
+    r.clear(); // fuori dai riquadri: nero
     t.scissorTest = true;
     riquadri.forEach((q, i) => {
       const x = Math.round(q.x * t.width);

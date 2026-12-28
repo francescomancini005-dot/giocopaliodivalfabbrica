@@ -3,7 +3,7 @@ import type { Game, Scene } from '../game';
 import { RIONI } from '../rioni';
 import type { RioneId } from '../rules';
 import { addToAlbo, isHuman } from '../tournament';
-import { COL, H, SANS, W, drawButton, drawEmblem, drawShield, pressButtons, text, type Button } from '../ui';
+import { COL, H, SANS, W, drawButton, drawEmblem, drawShield, pressButtons, text, type Button, pieno } from '../ui';
 import { TitleScene } from './title';
 
 interface Confetto {
@@ -63,7 +63,7 @@ export class EndScene implements Scene {
     const player = two ? undefined : t?.player;
     const gNum = t ? t.players.indexOf(this.winner) + 1 : 0;
     g.fillStyle = 'rgba(20,12,6,0.35)';
-    g.fillRect(0, 0, W, H);
+    pieno(g);
 
     // il drappo del Palio
     const cx = W / 2;

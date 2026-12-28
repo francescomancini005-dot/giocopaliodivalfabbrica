@@ -23,7 +23,7 @@ import { MOUSE_FOLLOW, MOUSE_WOBBLE, mouseTargetCm } from '../three/mouseaim';
 import { acquireRider, releaseRider, type Rider } from '../three/rider';
 import { acquirePerson, releasePerson, type FieldPerson } from '../three/people';
 import { RING_VIS } from '../three/world';
-import { COL, H, SANS, W, drawEdgeWarning, drawFlagCount, drawPenaltyPopup, hudBar, drawButton, drawShield, parchment, pressButtons, text, type Button } from '../ui';
+import { COL, H, SANS, W, drawEdgeWarning, drawFlagCount, drawPenaltyPopup, hudBar, drawButton, drawShield, parchment, pressButtons, text, type Button, daTelecamera, fascia, pieno } from '../ui';
 import { EndScene } from './end';
 import { CagePath, cageFidget, fidgetPose, pushOutOfCages } from '../cage';
 
@@ -1340,7 +1340,7 @@ export class FinalScene implements Scene {
       const v = new THREE.Vector3();
       for (const p of this.popups) {
         v.set(p.x, 1.5, p.z).project(cam);
-        if (v.z < 1) drawPenaltyPopup(g, ((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H, p.t);
+        if (v.z < 1) { const q = daTelecamera(v); drawPenaltyPopup(g, q.x, q.y, p.t); }
       }
     }
     if (this.phase === 'replay') {
@@ -1395,7 +1395,7 @@ export class FinalScene implements Scene {
 
   private drawReplay(g: CanvasRenderingContext2D): void {
     g.fillStyle = '#000';
-    g.fillRect(0, 0, W, 44);
+    fascia(g, 0, 44);
     g.fillRect(0, H - 44, W, 44);
     g.fillStyle = Math.sin(this.replayT * 6) > 0 ? '#e53935' : '#7a1010';
     g.beginPath();
@@ -1414,7 +1414,7 @@ export class FinalScene implements Scene {
     gr.addColorStop(0, 'rgba(0,0,0,0)');
     gr.addColorStop(1, 'rgba(0,0,0,0.45)');
     g.fillStyle = gr;
-    g.fillRect(0, 0, W, H);
+    pieno(g);
     const left = Math.max(0, FINAL_PATH.targetD - this.aiD());
     g.fillStyle = 'rgba(25,16,8,0.8)';
     g.beginPath();
@@ -1426,8 +1426,7 @@ export class FinalScene implements Scene {
     if (!a.resolved) {
       this.drawDistance(g);
       const p = this.tipWorld(a).project(this.game.world.camera);
-      const x = ((p.x + 1) / 2) * W;
-      const y = ((1 - p.y) / 2) * H;
+      const { x, y } = daTelecamera(p);
       const calm = a.feel.calmNow && !a.reach;
       g.strokeStyle = calm ? '#6dff7a' : '#fff';
       g.lineWidth = calm ? 3.5 : 2.5;

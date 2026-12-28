@@ -2,7 +2,7 @@
 // Serve a capire subito perché un controller non risponde (doppioni di Steam/DS4Windows, disposizione dei tasti…).
 import type { Game, Scene } from '../game';
 import { masterPad, padLabel, padSlots, type PadButton } from '../gamepad';
-import { COL, H, SANS, W, drawButton, ornament, parchment, pressButtons, text, type Button } from '../ui';
+import { COL, H, SANS, W, drawButton, ornament, parchment, pressButtons, text, type Button, pieno } from '../ui';
 
 const NAMES: Record<PadButton, string> = {
   cross: '✕', circle: '○', square: '□', triangle: '△', l1: 'L1', r1: 'R1', options: 'OPTIONS', up: '▲', down: '▼', left: '◀', right: '▶',
@@ -55,7 +55,7 @@ export class PadTestScene implements Scene {
 
   draw(g: CanvasRenderingContext2D): void {
     g.fillStyle = 'rgba(8,5,3,0.82)';
-    g.fillRect(0, 0, W, H);
+    pieno(g);
     text(g, 'PROVA DEI CONTROLLER', W / 2, 44, 28, { color: COL.gold, align: 'center', weight: '700', spacing: 2 });
     ornament(g, W / 2, 58, 360);
     text(g, 'Premi un tasto su ogni controller: il browser li vede solo dopo la prima pressione', W / 2, 80, 13, { color: COL.parchment, align: 'center', font: SANS });

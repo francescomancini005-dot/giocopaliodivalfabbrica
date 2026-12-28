@@ -5,7 +5,7 @@ import { RunScene } from './scenes/run';
 import { PadTestScene } from './scenes/padtest';
 import { TitleScene } from './scenes/title';
 import { newTournament } from './tournament';
-import { COL, H, SANS, W, ornament, text } from './ui';
+import { COL, H, SANS, W, ornament, text, pieno } from './ui';
 import { bootGuard } from './three/graphics';
 
 // prima di tutto: se l'ultima volta il gioco si è chiuso da solo con la grafica Alta, si riparte in Leggera
@@ -23,7 +23,7 @@ class LoadingScene implements Scene {
     bg.addColorStop(0, '#2a1d12');
     bg.addColorStop(1, '#0d0907');
     g.fillStyle = bg;
-    g.fillRect(0, 0, W, H);
+    pieno(g);
     text(g, 'PALIO DI VALFABBRICA', W / 2, H / 2 - 30, 42, { color: COL.gold, align: 'center', weight: 'bold' });
     ornament(g, W / 2, H / 2 - 8, 300);
     g.fillStyle = 'rgba(255,255,255,0.08)';

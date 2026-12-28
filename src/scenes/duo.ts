@@ -2,7 +2,7 @@
 import type { Game, Scene } from '../game';
 import { RIONI } from '../rioni';
 import { scoreRun, type RunResult, type RioneId } from '../rules';
-import { COL, H, SANS, W, drawButton, drawShield, parchment, pressButtons, text, type Button } from '../ui';
+import { COL, SANS, W, drawButton, drawShield, parchment, pressButtons, text, type Button, pieno } from '../ui';
 import { describeRun } from './prova';
 import { RunScene } from './run';
 
@@ -62,7 +62,7 @@ export class DuoPracticeScene implements Scene {
 
   draw(g: CanvasRenderingContext2D): void {
     g.fillStyle = 'rgba(20,12,6,0.35)';
-    g.fillRect(0, 0, W, H);
+    pieno(g);
     parchment(g, 140, 40, 680, 470);
     text(g, this.label(), W / 2, 96, 30, { align: 'center', weight: 'bold' });
     const done = this.turn < 0;

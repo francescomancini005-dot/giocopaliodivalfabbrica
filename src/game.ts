@@ -5,11 +5,11 @@ import { MOBILE, PostFX, applySky, loadQuality, loadTimeOfDay, markRisky, markSa
 import { horseSettings } from './three/rider';
 import { masterPad, padLabel, pollPad, takeDisconnects, type PadButton, type PadPress } from './gamepad';
 import { getAimView, setAimView } from './three/eyecam';
-import { input, joyEnd, joyMove, joyStart, keyAllowed, type ControlSource } from './input';
+import { input, joyEnd, joyMove, joyStart, keyAllowed, posizionaComandi, type ControlSource } from './input';
 import { World } from './three/world';
 import type { Tournament } from './tournament';
 import type { RioneId } from './rules';
-import { COL, H, SANS, SERIF, W, drawButton, ornament, parchment, pressButtons, text, uiFocus, type Button } from './ui';
+import { COL, H, SANS, SERIF, W, drawButton, ornament, parchment, pieno, pressButtons, schermo, text, uiFocus, type Button } from './ui';
 
 export interface Scene {
   update(dt: number): void;
@@ -90,10 +90,8 @@ export class Game {
     window.addEventListener('resize', () => this.resize());
     this.resize();
 
-    const toGame = (e: PointerEvent) => {
-      const r = ui.getBoundingClientRect();
-      return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
-    };
+    // da pixel dello schermo a coordinate di gioco (il campo 960×540 è al centro, il resto ai lati)
+    const toGame = (e: MouseEvent) => ({ x: e.clientX / this.scala + schermo.intero.x0, y: e.clientY / this.scala + schermo.intero.y0 });
     // se la scheda video "si arrende" (memoria finita), si torna a Leggera invece di restare bloccati
     gl.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
@@ -144,10 +142,7 @@ export class Game {
         joyMove(e.pointerId, p.x, p.y);
       }
     });
-    const mouseGame = (e: MouseEvent) => {
-      const r = ui.getBoundingClientRect();
-      return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
-    };
+    const mouseGame = toGame;
     window.addEventListener('mousemove', (e) => {
       input.mouse = mouseGame(e);
     });
@@ -213,6 +208,7 @@ export class Game {
     applySky(this.renderer, this.world.scene, assets.sky);
     this.world.setTimeOfDay(this.timeOfDay, this.renderer);
     this.setQuality(this.quality);
+    this.aspetto();
   }
 
   /**
@@ -380,7 +376,10 @@ export class Game {
   private pauseNotice = '';
   /** Come tornare al menu principale (lo imposta main.ts). */
   menuFactory: (() => Scene) | null = null;
-  private static readonly PAUSE_BTN = { x: 12, y: 58, w: 44, h: 36 };
+  /** Il pulsante ❚❚, in alto a sinistra: sui telefoni lunghi segue il bordo (fuori dalla tacca). */
+  private static get PAUSE_BTN(): { x: number; y: number; w: number; h: number } {
+    return { x: Math.max(schermo.sicura.x0, schermo.intero.x0 * 0.8) + 12, y: 58, w: 44, h: 36 };
+  }
 
   /** Mette in pausa o riprende. */
   togglePause(): void {
@@ -439,7 +438,7 @@ export class Game {
 
   private drawPause(g: CanvasRenderingContext2D): void {
     g.fillStyle = 'rgba(8,5,3,0.62)';
-    g.fillRect(0, 0, W, H);
+    pieno(g);
     const h = this.pauseButtons.length * 60 + 130;
     parchment(g, W / 2 - 200, 100, 400, h);
     text(g, 'PAUSA', W / 2, 152, 34, { color: COL.gold, align: 'center', weight: '700', spacing: 3 });
@@ -511,8 +510,11 @@ export class Game {
    * Schermo diviso: ogni riquadro con la sua telecamera, senza effetti a schermo intero.
    * Le ombre si calcolano una volta sola per fotogramma (servono a tutte e due le inquadrature).
    */
-  private renderSplit(views: SplitView[]): void {
+  private renderSplit(campo: SplitView[]): void {
     const r = this.renderer;
+    // i riquadri sono pensati sul campo 960×540: sullo schermo intero restano lì (ai lati, bande nere)
+    const { x0, y0, x1, y1 } = schermo.intero;
+    const views = campo.map((v) => ({ ...v, x: (v.x * W - x0) / (x1 - x0), y: (v.y * H - y0) / (y1 - y0), w: (v.w * W) / (x1 - x0), h: (v.h * H) / (y1 - y0) }));
     if (this.postfx) {
       // con il passaggio finale: bordi levigati e colore anche nello schermo diviso
       const auto = r.shadowMap.autoUpdate;
@@ -530,6 +532,8 @@ export class Game {
     const auto = r.shadowMap.autoUpdate;
     r.shadowMap.autoUpdate = false;
     r.shadowMap.needsUpdate = true;
+    r.setScissorTest(false);
+    r.clear(); // fuori dai riquadri: nero
     r.setScissorTest(true);
     for (const v of views) {
       const x = Math.round(v.x * cw);
@@ -627,20 +631,43 @@ export class Game {
     });
   }
 
+  /** Pixel dello schermo per unità di gioco. */
+  private scala = 1;
+
   private resize(): void {
-    const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
-    const cssW = Math.floor(W * scale);
-    const cssH = Math.floor(H * scale);
-    this.wrap.style.width = `${cssW}px`;
-    this.wrap.style.height = `${cssH}px`;
-    const uiDpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.ui.style.width = `${cssW}px`;
-    this.ui.style.height = `${cssH}px`;
-    this.ui.width = Math.round(cssW * uiDpr);
-    this.ui.height = Math.round(cssH * uiDpr);
-    this.rs = Math.round(scale * uiDpr * 100) / 100;
-    this.cssSize = { w: cssW, h: cssH };
+    // la scena 3D riempie tutto lo schermo; menu e scritte stanno in un riquadro 960×540 al centro, e ciò che avanza ai
+    // lati (i telefoni sono più larghi, i tablet più alti) mostra ancora la scena
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const k = Math.min(w / W, h / H);
+    this.scala = k;
+    const mx = (w / k - W) / 2;
+    const my = (h / k - H) / 2;
+    // bordi da lasciare liberi (tacca, angoli tondi, barra di iPhone): li dice il browser
+    const m = getComputedStyle(this.wrap);
+    const [mt, mr, mb, ml] = [m.paddingTop, m.paddingRight, m.paddingBottom, m.paddingLeft].map((v) => (parseFloat(v) || 0) / k);
+    schermo.intero = { x0: -mx, y0: -my, x1: W + mx, y1: H + my };
+    schermo.sicura = { x0: ml - mx, y0: mt - my, x1: W + mx - mr, y1: H + my - mb };
+    posizionaComandi(schermo.sicura);
+    const uiDpr = Math.min(window.devicePixelRatio || 1, MOBILE ? 1.6 : 2);
+    this.ui.style.width = `${w}px`;
+    this.ui.style.height = `${h}px`;
+    this.ui.width = Math.round(w * uiDpr);
+    this.ui.height = Math.round(h * uiDpr);
+    this.rs = Math.round(k * uiDpr * 100) / 100;
+    this.cssSize = { w, h };
     this.applyPixelRatio();
+    this.aspetto();
+  }
+
+  /** La telecamera del mondo prende le proporzioni dello schermo. */
+  private aspetto(): void {
+    if (!this.world) return;
+    const aspect = this.cssSize.w / Math.max(1, this.cssSize.h);
+    this.world.camera.aspect = aspect;
+    // schermi più alti di 16:9 (tablet): si allarga in altezza invece di tagliare i lati dell'inquadratura
+    this.world.camera.zoom = Math.min(1, aspect / (16 / 9));
+    this.world.camera.updateProjectionMatrix();
   }
 
   private sdt = 1 / 60;
@@ -681,10 +708,12 @@ export class Game {
       }
     }
     const g = this.g;
-    g.setTransform(this.ui.width / W, 0, 0, this.ui.height / H, 0, 0);
-    g.clearRect(0, 0, W, H);
+    // coordinate di gioco: il campo 960×540 al centro dello schermo
+    const px = this.ui.width / this.cssSize.w;
+    g.setTransform(this.scala * px, 0, 0, this.scala * px, -schermo.intero.x0 * this.scala * px, -schermo.intero.y0 * this.scala * px);
+    g.clearRect(schermo.intero.x0 - 1, schermo.intero.y0 - 1, schermo.intero.x1 - schermo.intero.x0 + 2, schermo.intero.y1 - schermo.intero.y0 + 2);
     // vignettatura leggera disegnata sul livello dell'interfaccia (quasi gratis) quando non ci sono gli effetti Ultra
-    if (this.world && !this.postfx && this.quality === 'alta') g.drawImage(this.vignette(), 0, 0, W, H);
+    if (this.world && !this.postfx && this.quality === 'alta') g.drawImage(this.vignette(), schermo.intero.x0, schermo.intero.y0, schermo.intero.x1 - schermo.intero.x0, schermo.intero.y1 - schermo.intero.y0);
     uiFocus.drawn = [];
     this.scene.draw(g);
     const nScene = uiFocus.drawn.length;
@@ -699,7 +728,7 @@ export class Game {
     }
     if (this.fade > 0) {
       g.fillStyle = `rgba(8,5,3,${Math.min(1, this.fade / 0.35)})`;
-      g.fillRect(0, 0, W, H);
+      pieno(g);
       this.fade = Math.max(0, this.fade - dt);
     }
     if (this.perf.show) this.drawPerf(g);
@@ -709,7 +738,7 @@ export class Game {
 
   private drawRotateHint(g: CanvasRenderingContext2D): void {
     g.fillStyle = 'rgba(20,12,6,0.94)';
-    g.fillRect(0, 0, W, H);
+    pieno(g);
     text(g, '↻', W / 2, H / 2 - 40, 120, { color: COL.gold, align: 'center', baseline: 'middle', font: SERIF });
     text(g, 'Gira il telefono in orizzontale', W / 2, H / 2 + 70, 44, { color: COL.parchment, align: 'center', weight: 'bold' });
   }

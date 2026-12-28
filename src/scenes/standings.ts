@@ -5,7 +5,7 @@ import { horseOf } from '../horses';
 import { RIONI } from '../rioni';
 import { scoreRun, type RioneId } from '../rules';
 import { PROVE, isHuman, playerTag, shuffle, standings, type Tournament } from '../tournament';
-import { COL, H, SANS, W, drawButton, drawShield, parchment, pressButtons, text, type Button } from '../ui';
+import { COL, SANS, W, drawButton, drawShield, parchment, pressButtons, text, type Button, pieno } from '../ui';
 import { drawSaracinoDisk } from '../diskdraw';
 import { EndScene } from './end';
 import { DuelScene } from './duel';
@@ -63,7 +63,7 @@ export class StandingsScene implements Scene {
   draw(g: CanvasRenderingContext2D): void {
     const t = this.t;
     g.fillStyle = 'rgba(20,12,6,0.35)';
-    g.fillRect(0, 0, W, H);
+    pieno(g);
     parchment(g, 90, 36, 780, 486);
     text(g, this.last ? 'Classifica finale delle qualificazioni' : `Classifica dopo la prova ${t.prova + 1}`, W / 2, 84, 28, { align: 'center', weight: 'bold' });
 

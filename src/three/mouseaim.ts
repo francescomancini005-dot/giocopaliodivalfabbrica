@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { padAimCm } from '../gamepad';
 import { input } from '../input';
-import { H, W } from '../ui';
+import { daTelecamera } from '../ui';
 
 /**
  * Restituisce dove punta il mouse sul bersaglio, in cm rispetto al centro (x verso destra, y verso il basso),
@@ -13,10 +13,9 @@ export function mouseTargetCm(camera: THREE.Camera, center: THREE.Vector3, right
   // controller: L2 tenuto, la lancia segue la levetta sinistra
   const pad = padAimCm(lim);
   if (pad) return pad;
-  if (!input.mouseAim || input.mouse.x < 0) return null;
+  if (!input.mouseAim || input.mouse.x < -1e5) return null;
   const toScreen = (v: THREE.Vector3) => {
-    const p = v.clone().project(camera);
-    return { x: ((p.x + 1) / 2) * W, y: ((1 - p.y) / 2) * H };
+    return daTelecamera(v.clone().project(camera));
   };
   const c = toScreen(center);
   const rx = toScreen(center.clone().addScaledVector(right, cm));
