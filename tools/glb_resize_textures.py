@@ -1,4 +1,5 @@
 # Riduce le texture dentro un file .glb (per la versione "telefono" dei modelli).
+# (Copiato senza modifiche dal Palio de Bastioli.)
 # Uso: python tools/glb_resize_textures.py IN.glb OUT.glb LATO_MASSIMO
 #  - le immagini più grandi di LATO_MASSIMO vengono rimpicciolite
 #  - quelle senza trasparenza diventano JPEG (molto più leggere), le altre restano PNG
