@@ -24,7 +24,7 @@ import { EyeBlend, EyeCam, getAimView } from '../three/eyecam';
 import { acquirePerson, releasePerson, type FieldPerson } from '../three/people';
 import { acquireRider, releaseRider, type Rider } from '../three/rider';
 import { RING_VIS } from '../three/world';
-import { COL, H, SANS, W, drawButton, drawFlagCount, drawPenaltyPopup, drawShield, parchment, pressButtons, text, type Button, fascia, pieno } from '../ui';
+import { COL, H, SANS, W, drawButton, drawFlagCount, drawPenaltyPopup, drawShield, parchment, pressButtons, text, type Button, fascia, pieno, daTastiera } from '../ui';
 import { EndScene } from './end';
 import { CagePath, cageFidget, fidgetPose, pushOutOfCages } from '../cage';
 
@@ -1048,7 +1048,7 @@ export class DuelScene implements Scene {
 
   down(x: number, y: number): void {
     if (this.phase === 'pause') pressButtons(this.buttons, x, y);
-    else if (!this.ready && x >= 0) pressButtons([this.autoBtn], x, y);
+    else if (!this.ready && !daTastiera(x)) pressButtons([this.autoBtn], x, y);
     // in gara Spazio e Invio sono i tasti dei due giocatori: li legge keyboardActions
   }
 

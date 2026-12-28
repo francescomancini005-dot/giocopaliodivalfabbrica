@@ -10,13 +10,13 @@ import { input, joyEnd, joyMove, joyStart, keyAllowed, posizionaComandi, type Co
 import { World } from './three/world';
 import type { Tournament } from './tournament';
 import type { RioneId } from './rules';
-import { COL, H, SANS, SERIF, W, drawButton, ornament, parchment, pieno, pressButtons, schermo, text, uiFocus, type Button } from './ui';
+import { COL, H, SANS, SERIF, TASTO, W, daTastiera, drawButton, ornament, parchment, pieno, pressButtons, schermo, text, uiFocus, type Button } from './ui';
 
 export interface Scene {
   update(dt: number): void;
   /** Disegno 2D sopra la scena 3D (menu, HUD). */
   draw(g: CanvasRenderingContext2D): void;
-  /** Tocco/clic in coordinate di gioco; (-1, -1) = tasto Spazio/Invio. */
+  /** Tocco/clic in coordinate di gioco; (TASTO, TASTO) = tasto Spazio/Invio. */
   down(x: number, y: number): void;
   up(): void;
   /** true durante corse e sfide: lì la risoluzione si cambia solo se la fluidità crolla. */
@@ -179,7 +179,7 @@ export class Game {
         this.togglePause();
         return;
       }
-      if (ACTION_KEYS.has(e.code) && (this.paused || keyAllowed(e.code))) this.press(-1, -1);
+      if (ACTION_KEYS.has(e.code) && (this.paused || keyAllowed(e.code))) this.press(TASTO, TASTO);
     });
     window.addEventListener('keyup', (e) => {
       input.keys.delete(e.code);
@@ -493,12 +493,12 @@ export class Game {
   /** Smista un tocco/clic: menu di pausa, pulsante ❚❚ o la scena. */
   private press(x: number, y: number): void {
     // appena cambiata schermata, un tocco "rimasto indietro" non deve premere i nuovi pulsanti
-    if (x >= 0 && this.sceneT < 0.45) return;
+    if (!daTastiera(x) && this.sceneT < 0.45) return;
     if (this.paused) {
       pressButtons(this.pauseButtons, x, y);
       return;
     }
-    if (this.scene.racing && x >= 0 && this.onPauseButton(x, y)) {
+    if (this.scene.racing && !daTastiera(x) && this.onPauseButton(x, y)) {
       this.togglePause();
       return;
     }
@@ -569,9 +569,9 @@ export class Game {
         this.sfx.unlock();
         const f = uiFocus.focused;
         if (f && this.padTargets.includes(f)) this.press(f.x + f.w / 2, f.y + f.h / 2);
-        else if (!this.paused && !this.scene.aiming) this.press(-1, -1);
+        else if (!this.paused && !this.scene.aiming) this.press(TASTO, TASTO);
       } else if (k === 'square') {
-        if (!this.paused && this.scene.aiming) this.press(-1, -1);
+        if (!this.paused && this.scene.aiming) this.press(TASTO, TASTO);
       }
     }
   }

@@ -138,7 +138,7 @@ export function readControls(): Controls {
 
 /**
  * Vero se il tocco (x, y) è un colpo di lancia: sul telefono solo il pulsante COLPISCI,
- * col mouse il clic sinistro ovunque, con la tastiera SPAZIO/INVIO (x < 0).
+ * col mouse il clic sinistro ovunque, con la tastiera SPAZIO/INVIO (x = TASTO).
  */
 export function isShotTap(x: number, y: number): boolean {
   if (x < -1e5 || !input.touchUI) return true;

@@ -7,7 +7,7 @@ import { STABLE, chooseHorse, horseBars, horseIndex, type HorseStats } from '../
 import { input, sameSource, type ControlSource } from '../input';
 import { RIONI, RIONE_IDS } from '../rioni';
 import type { RioneId } from '../rules';
-import { COL, H, SANS, W, drawButton, drawShield, hitButton, ornament, pressButtons, text, type Button, pieno } from '../ui';
+import { COL, H, SANS, W, drawButton, drawShield, hitButton, ornament, pressButtons, text, type Button, pieno, daTastiera } from '../ui';
 
 type Step = 'join' | 'rione' | 'cavallo' | 'pronto';
 
@@ -226,7 +226,7 @@ export class PlayersScene implements Scene {
   }
 
   down(x: number, y: number): void {
-    if (x < 0) return; // Spazio e Invio li legge pollKeys (servono a capire quale metà della tastiera)
+    if (daTastiera(x)) return; // Spazio e Invio li legge pollKeys (servono a capire quale metà della tastiera)
     for (const h of this.hits) {
       if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) {
         h.act();

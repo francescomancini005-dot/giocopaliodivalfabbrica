@@ -65,9 +65,14 @@ export function hitButton(b: Button, x: number, y: number): boolean {
   return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
 }
 
-/** Gestisce un tocco sui pulsanti; con tastiera (x < 0) preme il pulsante principale. */
+/** Coordinate finte di Spazio/Invio (e ✕ senza pulsante scelto): lontanissime, perché sui telefoni lunghi i tocchi veri
+ * ai bordi hanno x negativa. */
+export const TASTO = -1e6;
+export const daTastiera = (x: number): boolean => x <= TASTO / 2;
+
+/** Gestisce un tocco sui pulsanti; con tastiera (TASTO) preme il pulsante principale. */
 export function pressButtons(buttons: Button[], x: number, y: number): boolean {
-  const b = x < 0 ? buttons.find((b) => b.primary) ?? buttons[0] : buttons.find((b) => hitButton(b, x, y));
+  const b = daTastiera(x) ? buttons.find((b) => b.primary) ?? buttons[0] : buttons.find((b) => hitButton(b, x, y));
   if (b) {
     b.onClick();
     return true;
