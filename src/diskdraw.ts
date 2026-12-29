@@ -1,5 +1,5 @@
 // Disegno 2D del disco del Saracino (uguale alla texture 3D): mezzelune dal bordo esterno a destra.
-import { DISK_RADIUS_CM, SARACINO_BANDS } from './rules';
+import { DISK_RADIUS_CM, SARACINO_BANDS, TIP_RADIUS_CM } from './rules';
 
 export interface DiskHit {
   x: number; // cm, positivo verso il bordo esterno (mezzaluna da 60)
@@ -49,7 +49,7 @@ export function drawSaracinoDisk(g: CanvasRenderingContext2D, cx: number, cy: nu
   for (const h of hits) {
     const x = cx + h.x * px;
     const y = cy + h.y * px;
-    const s = Math.max(3, r / 14);
+    const s = Math.max(3, TIP_RADIUS_CM * px); // il segno alla misura vera della punta: quello che si vede è quello che conta
     g.fillStyle = h.color;
     g.strokeStyle = h.ring ?? '#ffffff';
     g.lineWidth = Math.max(1.5, s / 3);

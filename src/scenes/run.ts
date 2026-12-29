@@ -887,7 +887,7 @@ export class RunScene implements Scene {
       if (!timeout) {
         this.sarHit = { x: a.tipX, y: a.tipY };
         this.sarHitWorld = this.tipWorld(a);
-        if (Math.hypot(a.tipX, a.tipY) <= 15) w.markSaracino(this.sarHitWorld);
+        if (points > 0) w.markSaracino(this.sarHitWorld);
         this.pendingEv |= EV_THRUST | (a.hit ? EV_HIT | EV_CHEER : 0);
       }
       if (a.hit) {
