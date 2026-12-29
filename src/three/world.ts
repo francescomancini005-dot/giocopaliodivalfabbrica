@@ -203,6 +203,8 @@ export class World {
   /** Distanza di messa a fuoco per la sfocatura al rallentatore (null = niente sfocatura). */
   focus: number | null = null;
   private sun!: THREE.DirectionalLight;
+  /** Di sera: controluce caldo (lampioni e luci del paese) dalla parte opposta ai fari, senza ombra. Di giorno è spento. */
+  private controluce!: THREE.DirectionalLight;
   private dustPoints: THREE.Points;
   private sarSpinV = 0;
   private mechSpinV = 0;
@@ -317,6 +319,12 @@ export class World {
     sun.shadow.normalBias = 0.03;
     this.scene.add(sun);
     this.scene.add(sun.target);
+    // disegna un bordo dorato su cavalli e figure; non fa ombra, quindi costa pochissimo (e di giorno è spento del tutto)
+    // intensità un po' sotto quella di Bastioli (1,1): qui i fari sono più deboli (1,75) e a 1,1 la sabbia diventava arancione
+    this.controluce = new THREE.DirectionalLight(0xffc48a, 0.9);
+    this.controluce.position.set(32, 22, -39); // verso il centro del campo, dal lato opposto ai fari della sera
+    this.controluce.visible = false;
+    this.scene.add(this.controluce);
   }
 
   private buildGround(): void {
@@ -1064,6 +1072,7 @@ export class World {
       renderer.toneMappingExposure = 1.05;
     }
     for (const g of this.floodGlows) g.visible = night;
+    this.controluce.visible = night;
     // finestre del paese accese di sera
     sc.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.MeshLambertMaterial | undefined;
