@@ -1264,14 +1264,16 @@ export class Rider {
   private readonly threaded: { m: THREE.Object3D; z: number; to: number; v: number; t: number; drop: number }[] = [];
 
   /** Anello preso: si infila sulla punta della lancia (r = raggio, per appoggiarlo sull'asta). */
-  threadRing(m: THREE.Object3D, r: number): void {
+  threadRing(m: THREE.Object3D, r: number, fermo = false): void {
     m.removeFromParent();
-    const z = LANCE[this.lanceKind].front - 0.02;
+    const to = 0.62 + this.threaded.length * 0.07;
+    const z = fermo ? to : LANCE[this.lanceKind].front - 0.02;
     m.position.set(0, 0, z);
     m.rotation.set(0, 0, 0);
     m.visible = true;
     this.lance.add(m);
-    this.threaded.push({ m, z, to: 0.62 + this.threaded.length * 0.07, v: 3.2, t: 0, drop: Math.max(0, r - 0.014) });
+    // fermo: già appoggiato vicino alla mano (rimesso dopo un replay)
+    this.threaded.push({ m, z, to, v: fermo ? 0.5 : 3.2, t: fermo ? 10 : 0, drop: Math.max(0, r - 0.014) });
   }
 
   /** Toglie gli anelli dalla lancia (nuova corsa). */

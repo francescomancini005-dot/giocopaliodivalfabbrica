@@ -512,7 +512,7 @@ export class World {
   }
 
   /** Anelli di nuovo fermi al loro posto (nuova corsa). */
-  private resetRings(): void {
+  resetRings(): void {
     this.ringHang.forEach((h, i) => {
       h.amp = 0;
       const ring = this.rings[i];
