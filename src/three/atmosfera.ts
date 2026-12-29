@@ -231,7 +231,7 @@ export function creaFasci(fari: THREE.Vector3[], versi: THREE.Vector3[], L = 19,
         vN = normalMatrix * mat3(instanceMatrix) * normal; vV = -p.xyz; gl_Position = projectionMatrix * p; }`,
     fragmentShader: `varying float vGiu; varying vec3 vN; varying vec3 vV;
       void main(){ float bordo = pow(abs(dot(normalize(vN), normalize(vV))), 2.5);
-        gl_FragColor = vec4(vec3(0.75, 0.84, 1.0) * bordo * pow(1.0 - vGiu, 1.8) * 0.085, 1.0);
+        gl_FragColor = vec4(vec3(0.75, 0.84, 1.0) * bordo * pow(max(0.0, 1.0 - vGiu), 1.8) * 0.085, 1.0);
         #include <colorspace_fragment>
       }`,
   });

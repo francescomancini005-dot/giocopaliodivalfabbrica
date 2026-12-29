@@ -290,6 +290,7 @@ export class World {
         }`,
     });
     const sky = new THREE.Mesh(geo, mat);
+    sky.renderOrder = 2; // il cielo si disegna solo dove non c'è altro davanti
     sky.name = 'sky'; // nascosto quando c'è la foto HDRI del cielo
     this.scene.add(sky);
     this.scene.fog = new THREE.Fog(0xd8e0e2, 260, 1500); // foschia del pomeriggio: le colline lontane sfumano

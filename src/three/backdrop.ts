@@ -488,6 +488,7 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
   const land = new THREE.Mesh(terrain, new THREE.MeshLambertMaterial({ vertexColors: true }));
   land.receiveShadow = true;
   land.name = 'terreno';
+  land.renderOrder = 1; // per ultimo fra gli opachi: dove c'è già altro davanti non si calcola (dal Palio de Bastioli)
   scene.add(land);
 
   // ---------------------------------------------------------------- il Chiascio

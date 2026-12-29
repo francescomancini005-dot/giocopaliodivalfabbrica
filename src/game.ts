@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Sfx } from './audio';
 import { assets, loadHeavyAssets } from './assets';
 import { Sfocatura } from './sfocatura';
+import { risoluzioneDopo } from './risoluzione';
 import { MOBILE, PostFX, applySky, loadQuality, loadTimeOfDay, markRisky, markSafe, saveQuality, saveTimeOfDay, setNotice, type Quality, type TimeOfDay } from './three/graphics';
 import { horseSettings } from './three/rider';
 import { masterPad, padLabel, pollPad, takeDisconnects, type PadButton, type PadPress } from './gamepad';
@@ -87,7 +88,7 @@ export class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoftShadowMap in Three.js 0.187 non esiste più
     window.addEventListener('resize', () => this.resize());
     this.resize();
 
@@ -243,7 +244,7 @@ export class Game {
     this.world.dustRich = q !== 'leggera'; // cavallo realistico con grafica Alta e Ultra (vale dalla prossima corsa)
     this.world.setShadowQuality(ultra ? 4096 : q === 'alta' && !MOBILE ? 2048 : 1024);
     // ombre morbide (più costose) solo in Ultra
-    const shadowType = ultra ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    const shadowType = THREE.PCFShadowMap;
     if (this.renderer.shadowMap.type !== shadowType) {
       this.renderer.shadowMap.type = shadowType;
       this.renderer.shadowMap.needsUpdate = true;
@@ -266,6 +267,7 @@ export class Game {
     // su uno schermo grande i pixel sono già tanti: in Alta non se ne disegnano più di quelli di uno schermo Full HD
     if (!ultra) this.maxPR = Math.min(this.maxPR, Math.max(PR_FLOOR, Math.sqrt(PIXEL_MAX / (this.cssSize.w * this.cssSize.h))));
     this.pr = this.maxPR;
+    this.lenta = 0;
     this.riduzione = { prima: 0, inutili: 0, da: this.pr, ferma: false };
     this.applyPixelRatio();
     this.postfx?.dispose();
@@ -305,6 +307,12 @@ export class Game {
     p.worst = 0;
     // mai durante il rallentatore: cambiare risoluzione costa un attimo e si sentirebbe proprio al bersaglio
     if (document.visibilityState !== 'visible' || !this.world || this.world.focus !== null) return;
+    // sul computer in gara non si cambia: rifare le immagini degli effetti può far lampeggiare lo schermo.
+    // Si prende nota, e se serve si abbassa quando la prova finisce (vedi go). Preso dal Palio de Bastioli.
+    if (!MOBILE && this.scene.racing) {
+      if (!this.paused) this.lenta = Math.max(this.lenta, avg);
+      return;
+    }
     const r = this.riduzione;
     if (r.prima && avg > r.prima * 0.96) {
       // la risoluzione più bassa non ha aiutato: il limite è altrove (schermo a 30 Hz, risparmio energetico, processore)
@@ -324,6 +332,18 @@ export class Game {
       this.pr = Math.min(this.maxPR, Math.round((this.pr + 0.05) * 100) / 100);
       this.applyPixelRatio();
     }
+  }
+
+  /** Computer: il ritmo peggiore visto nella prova in corso (secondi a fotogramma, su 3 secondi). */
+  private lenta = 0;
+
+  /** Finita una prova che andava a scatti, la prossima si disegna con meno pixel (e i menu non li rialzano). */
+  private alleggerisci(): void {
+    const avg = this.lenta;
+    this.lenta = 0;
+    if (avg <= 1 / 55 || this.pr <= PR_FLOOR) return;
+    this.pr = this.maxPR = risoluzioneDopo(this.pr, avg, PR_FLOOR);
+    this.applyPixelRatio();
   }
 
   private vignetteCanvas: HTMLCanvasElement | null = null;
@@ -616,6 +636,7 @@ export class Game {
   go(scene: Scene): void {
     // ogni schermata riparte con tutti i comandi; la corsa a turno sceglie poi chi guida
     if (!scene.racing) input.only = null;
+    if (this.scene?.racing || this.lenta) this.alleggerisci();
     this.scene = scene;
     this.paused = false;
     this.fade = 0.35;

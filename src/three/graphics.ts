@@ -315,8 +315,9 @@ const finale = () =>
     #include <tonemapping_pars_fragment>
     #include <colorspace_pars_fragment>
     const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+    ${SANO}
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + time) * 43758.5453); }
-    vec3 leggi(vec2 p){ return sRGBTransferOETF(vec4(ACESFilmicToneMapping(texture2D(tDiffuse, p).rgb), 1.0)).rgb; }
+    vec3 leggi(vec2 p){ return sRGBTransferOETF(vec4(ACESFilmicToneMapping(sano(texture2D(tDiffuse, p).rgb)), 1.0)).rgb; }
     void main(){
       vec3 m = leggi(vUv);
       vec3 no = leggi(vUv + vec2(-0.5, 0.5) * texel * 1.5), ne = leggi(vUv + vec2(0.5, 0.5) * texel * 1.5);
@@ -347,19 +348,29 @@ const finale = () =>
     }`,
   });
 
+/**
+ * Preso dal Palio de Bastioli. Un punto calcolato male (non un numero, o infinito) su certe schede video si allarga:
+ * bagliore e scia lo mescolano ai vicini e lo schermo diventa nero per un attimo. Ogni effetto legge i colori passando
+ * di qui. Il confronto è scritto così apposta: con un valore che non è un numero è sempre falso.
+ */
+const SANO = `
+    float sano(float x){ return x > 0.0 ? min(x, 64.0) : 0.0; }
+    vec3 sano(vec3 c){ return vec3(sano(c.r), sano(c.g), sano(c.b)); }`;
+
 /** Scia di velocità: sfocatura radiale verso il centro, più forte ai bordi (solo a galoppo pieno). */
 const SpeedShader = {
   uniforms: { tDiffuse: { value: null }, amount: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float amount; varying vec2 vUv;
+    ${SANO}
     void main(){
       vec2 dir = vUv - vec2(0.5, 0.45);
       float edge = smoothstep(0.12, 0.6, length(dir));
       vec4 acc = vec4(0.0);
       for (int i = 0; i < 6; i++) {
         float k = float(i) / 5.0;
-        acc += texture2D(tDiffuse, vUv - dir * k * amount * edge);
+        acc += vec4(sano(texture2D(tDiffuse, vUv - dir * k * amount * edge).rgb), 1.0);
       }
       gl_FragColor = acc / 6.0;
     }`,
@@ -396,6 +407,13 @@ export class PostFX {
     // bagliore solo sulle parti molto luminose (fari, metallo)
     if (opts.bloom > 0) {
       this.bagliore = new UnrealBloomPass(new THREE.Vector2(w, h), opts.bloom, 0.4, 0.96);
+      const luci = this.bagliore.materialHighPassFilter;
+      const prima = luci.fragmentShader;
+      luci.fragmentShader = luci.fragmentShader
+        .replace('void main() {', `${SANO}\nvoid main() {`)
+        .replace('vec4 texel = texture2D( tDiffuse, vUv );', 'vec4 texel = vec4( sano( texture2D( tDiffuse, vUv ).rgb ), 1.0 );');
+      // se una versione nuova di Three.js cambia questo shader, la protezione non entra: meglio saperlo
+      if (import.meta.env.DEV && (luci.fragmentShader === prima || !luci.fragmentShader.includes('sano( texture2D'))) console.warn('Protezione del bagliore non applicata');
       c.addPass(this.bagliore);
     }
     // sfocatura dello sfondo: solo nel rallentatore

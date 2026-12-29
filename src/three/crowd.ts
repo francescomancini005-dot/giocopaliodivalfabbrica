@@ -101,9 +101,10 @@ function buildChunk(base: THREE.BufferGeometry, mat: THREE.Material, people: Per
   const skin = new Float32Array(n * 3);
   const hair = new Float32Array(n * 3);
   const c = new THREE.Color();
-  const pick = (a: string[]) => c.set(a[Math.floor(rnd() * a.length)]).convertSRGBToLinear();
+  // Color.set('#…') converte già da sRGB a lineare: una seconda conversione scuriva tutta la folla
+  const pick = (a: string[]) => c.set(a[Math.floor(rnd() * a.length)]);
   people.forEach((p, i) => {
-    const sc = p.shirt.clone().convertSRGBToLinear().multiplyScalar(0.85 + rnd() * 0.25);
+    const sc = p.shirt.clone().multiplyScalar(0.85 + rnd() * 0.25);
     shirt.set([sc.r, sc.g, sc.b], i * 3);
     pick(PANTS);
     pants.set([c.r, c.g, c.b], i * 3);
