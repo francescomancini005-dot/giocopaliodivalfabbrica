@@ -1,0 +1,11 @@
+{
+  "name": "palio-valfabbrica-tools",
+  "private": true,
+  "type": "module",
+  "description": "Attrezzi per preparare i modelli (non fanno parte del gioco): npm install qui dentro, poi node <script>.",
+  "devDependencies": {
+    "@gltf-transform/core": "^4.2.0",
+    "@gltf-transform/functions": "^4.2.0",
+    "meshoptimizer": "^0.22.0"
+  }
+}
