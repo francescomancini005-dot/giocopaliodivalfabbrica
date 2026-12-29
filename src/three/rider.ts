@@ -9,6 +9,7 @@ import { horseOf } from '../horses';
 import type { RioneId } from '../rules';
 import type { Rione } from '../rioni';
 import { pbr } from './graphics';
+import { Scheletro } from './scheletro';
 import { capelliVeri, ciuffo, mantelloVero, materialeCrini, normaliACalotta, ombraContatto, pelleVera } from './pelle';
 import { registraDettaglio } from './dettaglio';
 import { buildHorseTack } from './tack';
@@ -785,7 +786,8 @@ export class Rider {
       } else if (n.includes('body')) {
         pelleVera(m);
       } else if (n.includes('short02')) {
-        capelliVeri(mesh, m);
+        capelliVeri(mesh, m); // mette sulla mesh un materiale opaco tutto suo
+        return;
       } else if (n.includes('eyebrow') || n.includes('eyelash')) {
         m.transparent = true;
         m.alphaTest = 0.35;
@@ -793,19 +795,31 @@ export class Rider {
       }
       mesh.material = m;
     });
-    // dita chiuse a pugno (una volta sola, sulla posa di base)
-    for (const sd of ['l', 'r']) {
-      for (const f of ['index', 'middle', 'ring', 'pinky', 'thumb']) {
-        for (let k = 1; k <= 3; k++) {
-          const b = findBone(h, `${f}_0${k}_${sd}`);
-          const next = findBone(h, `${f}_0${Math.min(3, k + 1)}_${sd}`);
-          if (!b) continue;
-          h.updateMatrixWorld(true);
-          const dir = k < 3 && next ? next.getWorldPosition(new THREE.Vector3()).sub(b.getWorldPosition(new THREE.Vector3())).normalize() : new THREE.Vector3(sd === 'l' ? 1 : -1, 0, 0);
-          // in posa a T i palmi guardano in basso: le dita si piegano verso il basso
-          const axis = dir.clone().cross(new THREE.Vector3(0, -1, 0)).normalize();
-          rotateWorld(b, new THREE.Quaternion().setFromAxisAngle(axis, f === 'thumb' ? 0.45 : 1.1));
+    // dita chiuse a pugno (una volta sola, sulla posa di base), con il pollice che si chiude sulle altre dita:
+    // lo fa lo scheletro preso dal Palio de Bastioli (stesse ossa). Se al modello mancasse qualche osso, pugno semplice.
+    try {
+      new Scheletro(h);
+    } catch {
+      for (const sd of ['l', 'r']) {
+        for (const f of ['index', 'middle', 'ring', 'pinky', 'thumb']) {
+          for (let k = 1; k <= 3; k++) {
+            const b = findBone(h, `${f}_0${k}_${sd}`);
+            const next = findBone(h, `${f}_0${Math.min(3, k + 1)}_${sd}`);
+            if (!b) continue;
+            h.updateMatrixWorld(true);
+            const dir = k < 3 && next ? next.getWorldPosition(new THREE.Vector3()).sub(b.getWorldPosition(new THREE.Vector3())).normalize() : new THREE.Vector3(sd === 'l' ? 1 : -1, 0, 0);
+            // in posa a T i palmi guardano in basso: le dita si piegano verso il basso
+            const axis = dir.clone().cross(new THREE.Vector3(0, -1, 0)).normalize();
+            rotateWorld(b, new THREE.Quaternion().setFromAxisAngle(axis, f === 'thumb' ? 0.45 : 1.1));
+          }
         }
+      }
+    }
+    // nocche dell'indice e del mignolo e punta del medio piegato: dicono dov'è il pugno (vedi pugno())
+    for (const [sd, S] of [['l', 'L'], ['r', 'R']] as const) {
+      for (const [k, n] of [['Index', 'index_01'], ['Pinky', 'pinky_01'], ['Middle', 'middle_03']] as const) {
+        const b = findBone(h, `${n}_${sd}`);
+        if (b) this.bones[`${k}.${S}`] = b;
       }
     }
     this.human = h;
@@ -1543,7 +1557,24 @@ export class Rider {
     const ground = (s: number) => toWorld(-s * 0.28, 0.3, 0.5).lerp(handOnHead(s), sk);
     if (uR && lR && pR) {
       if (this.detached) twoBoneIK(uR, lR, pR, ground(1), toWorld(-0.6, 0.7, 0.35));
-      else twoBoneIK(uR, lR, pR, gripW, toWorld(-0.55, 0.3, -0.25));
+      else {
+        const pole = toWorld(-0.55, 0.3, -0.25);
+        twoBoneIK(uR, lR, pR, gripW, pole);
+        // l'asta passa proprio dentro il pugno: si gira il polso lungo l'asta, si misura quanto il pugno ne è lontano
+        // e si sposta la mano di altrettanto (due passate bastano)
+        if (this.real) {
+          const asta = this.lance.getWorldPosition(new THREE.Vector3());
+          const verso = new THREE.Vector3(0, 0, 1).applyQuaternion(this.lance.getWorldQuaternion(new THREE.Quaternion()));
+          for (let k = 0; k < 2; k++) {
+            this.giraPugno('R', verso);
+            const f = this.pugno('R');
+            if (!f) break;
+            const sullAsta = asta.clone().addScaledVector(verso, f.clone().sub(asta).dot(verso));
+            twoBoneIK(uR, lR, pR, pR.getWorldPosition(new THREE.Vector3()).add(sullAsta.sub(f)), pole);
+          }
+          this.giraPugno('R', verso);
+        }
+      }
     }
     const uL = this.bones['UpperArm.L'];
     const lL = this.bones['LowerArm.L'];
@@ -1557,8 +1588,27 @@ export class Rider {
       } else {
         const t = reins.lerp(up, c).lerp(new THREE.Vector3(0.02, 0.2, 0.28), this.reach * 0.8);
         twoBoneIK(uL, lL, pL, toWorld(t.x, t.y, t.z), toWorld(0.55, 0.3 + c * 0.6, -0.25));
+        // le redini entrano nel pugno dal lato del mignolo ed escono verso la bocca del cavallo
+        const f = this.real && this.horseHead ? this.pugno('L') : null;
+        if (f && c < 0.5) this.giraPugno('L', this.horseHead!.getWorldPosition(new THREE.Vector3()).sub(f).normalize(), 0.8);
       }
     }
+  }
+
+  /** Dov'è il pugno nel mondo: fra le nocche, verso la punta del medio piegato. null se al modello mancano le dita. */
+  private pugno(lato: 'L' | 'R'): THREE.Vector3 | null {
+    const [i, p, m, w] = ['Index', 'Pinky', 'Middle', 'Palm'].map((k) => this.bones[`${k}.${lato}`]);
+    if (!i || !p || !m || !w) return null;
+    const v = i.getWorldPosition(new THREE.Vector3()).add(p.getWorldPosition(_v1)).multiplyScalar(0.5);
+    return v.lerp(m.getWorldPosition(_v1), 0.45).lerp(w.getWorldPosition(_v1), 0.12);
+  }
+
+  /** Gira il polso perché ciò che la mano stringe (asta o redini) attraversi il pugno lungo "verso", dal mignolo all'indice. */
+  private giraPugno(lato: 'L' | 'R', verso: THREE.Vector3, peso = 1): void {
+    const [i, p, w] = ['Index', 'Pinky', 'Palm'].map((k) => this.bones[`${k}.${lato}`]);
+    if (!i || !p || !w) return;
+    const asse = i.getWorldPosition(new THREE.Vector3()).sub(p.getWorldPosition(_v1)).normalize();
+    rotateWorld(w, new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(asse, verso), peso));
   }
 
   /** Staffe sotto i piedi e redini tra la bocca del cavallo e la mano sinistra. */
@@ -1577,7 +1627,9 @@ export class Rider {
     if (this.horseHead) {
       const mouth = toRoot(this.horseHead.localToWorld(new THREE.Vector3(0, 0, 0)));
       const palm = this.bones['Palm.L'];
-      const hand = palm ? toRoot(palm.getWorldPosition(new THREE.Vector3())) : new THREE.Vector3(0.1, this.height + 0.4, 0.4);
+      // le redini finiscono dentro il pugno (non al polso)
+      const pugno = this.pugno('L');
+      const hand = pugno ? toRoot(pugno) : palm ? toRoot(palm.getWorldPosition(new THREE.Vector3())) : new THREE.Vector3(0.1, this.height + 0.4, 0.4);
       this.reins.forEach((rein, i) => {
         const side = i === 0 ? 1 : -1;
         stretch(rein, mouth.clone().add(new THREE.Vector3(side * 0.08, -0.12, 0.12)), hand, 0.008);

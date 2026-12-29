@@ -60,24 +60,33 @@ export function pelleVera(m: THREE.MeshStandardMaterial): void {
 
 /**
  * Capelli: ciocche ritagliate (niente trasparenza: nessun problema di ordine, costano meno) che prendono luce come la
- * calotta della testa, da qualunque lato le si guardi.
+ * calotta della testa, da qualunque lato le si guardi. Il materiale è opaco (Lambert, senza riflessi): con quello
+ * "fisico" i fari e il cielo disegnavano una calotta grigia attorno alla testa. Restituisce il materiale nuovo, già
+ * messo sulla mesh.
  */
-export function capelliVeri(mesh: THREE.Mesh, m: THREE.MeshStandardMaterial): void {
-  m.transparent = false;
-  m.depthWrite = true;
-  m.alphaTest = 0.42;
-  m.side = THREE.DoubleSide;
-  m.metalness = 0;
-  m.roughness = 0.7;
-  m.envMapIntensity = 0.1;
+export function capelliVeri(mesh: THREE.Mesh, orig: THREE.MeshStandardMaterial): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({
+    name: orig.name,
+    map: orig.map,
+    color: orig.color.clone(),
+    alphaTest: 0.42,
+    side: THREE.DoubleSide,
+  });
+  // due lati visibili, ma la normale non si ribalta sul retro: la ciocca vista da dietro ha la stessa luce di davanti
   m.onBeforeCompile = (s) => {
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/, ''));
   };
-  m.customProgramCacheKey = () => 'capelli';
+  m.customProgramCacheKey = () => 'capelli-opachi';
+  mesh.material = m;
   // le ombre fra una ciocca e l'altra sembrano macchie
   mesh.castShadow = false;
   mesh.receiveShadow = false;
-  const g = mesh.geometry;
+  capelliACalotta(mesh.geometry);
+  return m;
+}
+
+/** Normali dei capelli come se fossero una calotta attorno alla testa, mescolate al 30% con quelle vere. */
+export function capelliACalotta(g: THREE.BufferGeometry): void {
   if (g.userData.morbidi) return;
   g.userData.morbidi = true;
   g.computeBoundingBox();
