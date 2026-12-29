@@ -9,13 +9,18 @@ import { horseOf } from '../horses';
 import type { RioneId } from '../rules';
 import type { Rione } from '../rioni';
 import { pbr } from './graphics';
-import { capelliVeri, ciuffo, mantelloVero, materialeCrini, ombraContatto, pelleVera } from './pelle';
+import { capelliVeri, ciuffo, mantelloVero, materialeCrini, normaliACalotta, ombraContatto, pelleVera } from './pelle';
 import { buildHorseTack } from './tack';
 import { casaccaTexture, lanceTexture } from './textures';
 import { yawFor } from './world';
 
 export const HORSE_LENGTH = 2.5;
 const RIDER_HEIGHT = 1.75;
+/**
+ * Colore dei crini scuri (bai, morelli): un marrone quasi nero. Con il materiale opaco (senza riflessi del cielo) il
+ * vecchio 0x17110c diventava nero pieno e le ciocche non si distinguevano più.
+ */
+const CRINI_SCURI = 0x2a1d14;
 
 /** Quale cavallo usare: realistico (grafica Alta) o low-poly (grafica Leggera). */
 export const horseSettings = { realistic: true };
@@ -355,7 +360,7 @@ export class Rider {
   private buildManeAndTail(model: THREE.Object3D): void {
     model.updateMatrixWorld(true);
     // crini veri: ciuffi di peli su piani incrociati (prima erano lamine e cilindri pieni, da lontano sembravano plastica)
-    const hair = (this.maneMat = materialeCrini(0x17110c));
+    const hair = (this.maneMat = materialeCrini(CRINI_SCURI));
     const addAlong = (bone: THREE.Bone, next: THREE.Object3D | null, geo: (len: number) => THREE.BufferGeometry) => {
       const ws = bone.getWorldScale(new THREE.Vector3());
       const a = bone.getWorldPosition(new THREE.Vector3());
@@ -406,15 +411,17 @@ export class Rider {
         const a2 = a.clone().sub(ext);
         const b2 = b.clone().add(ext);
         const d = up.clone().multiplyScalar(1 - lean * 1.6).addScaledVector(side, lean).normalize();
-        const n = side.clone().multiplyScalar(0.75).addScaledVector(up, 0.45).normalize();
         const v = [a2, b2, b2.clone().addScaledVector(d, h), a2.clone().addScaledVector(d, h)];
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(v.flatMap((p) => [p.x, p.y, p.z]), 3));
         g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
-        g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 2, 3].flatMap(() => [n.x, n.y, n.z]), 3));
         g.setIndex([0, 1, 2, 0, 2, 3]);
+        g.computeVertexNormals();
         return g;
       };
+      // i crini come una calotta attorno al collo: il centro è dentro il collo, poco sotto la cresta
+      const calotta = (g: THREE.BufferGeometry, a: THREE.Vector3, b: THREE.Vector3, giu: number) =>
+        normaliACalotta(g, a.clone().lerp(b, 0.5).addScaledVector(up, -giu));
       // ciuffo sulla fronte, appena sotto le orecchie
       const fore = findBone(model, 'DEF-mane_base.06');
       if (fore && head) {
@@ -424,6 +431,8 @@ export class Rider {
         // ricade in avanti sulla fronte
         const pos = m.geometry.attributes.position as THREE.BufferAttribute;
         for (const i of [2, 3]) pos.setXYZ(i, pos.getX(i) + fwd.x * 0.1, f.y - 0.06, pos.getZ(i) + fwd.z * 0.1);
+        m.geometry.computeVertexNormals();
+        calotta(m.geometry, f, f, 0.12); // il centro è dentro la testa
         head.attach(m);
       }
       for (let i = 0; i < pts.length; i++) {
@@ -432,7 +441,9 @@ export class Rider {
         const b = pts[i + 1];
         const h = (0.17 + 0.05 * Math.sin((i / pts.length) * Math.PI)); // più lunga a metà collo
         for (const [hh, lean] of [[h, 0.85], [h * 0.45, 0.55]] as const) {
-          const m = new THREE.Mesh(card(a, b, hh, lean), hair);
+          const g = card(a, b, hh, lean);
+          calotta(g, a, b, 0.18);
+          const m = new THREE.Mesh(g, hair);
           m.castShadow = true;
           nearest(a.clone().lerp(b, 0.5)).attach(m); // senza genitore la striscia è già nelle coordinate del mondo
         }
@@ -991,7 +1002,7 @@ export class Rider {
   /** Materiali del mantello con il loro colore di partenza (per cambiare cavallo senza rifare il modello). */
   private coatMats: { mat: THREE.MeshStandardMaterial; base: THREE.Color }[] = [];
   /** Criniera e coda del cavallo realistico. */
-  private maneMat: THREE.MeshStandardMaterial | null = null;
+  private maneMat: THREE.MeshLambertMaterial | null = null;
 
   /** Prepara il mantello del cavallo: materiali propri, poi il colore del cavallo scelto. */
   private tintCoat(model: THREE.Object3D): void {
@@ -1014,7 +1025,7 @@ export class Rider {
     for (const { mat, base } of this.coatMats) mat.color.copy(base).multiply(t);
     // crini: neri per bai, morelli e isabella; nei sauri dello stesso colore del mantello, un po' più chiari
     const sauro = r > 1 && b < 0.8;
-    this.maneMat?.color.set(sauro ? new THREE.Color().setRGB(r * 0.42, g * 0.26, b * 0.16, THREE.SRGBColorSpace) : 0x17110c);
+    this.maneMat?.color.set(sauro ? new THREE.Color().setRGB(r * 0.42, g * 0.26, b * 0.16, THREE.SRGBColorSpace) : CRINI_SCURI);
   }
 
   /** Posizione nel mondo della punta della lancia. */
