@@ -15,6 +15,7 @@ import type { RioneId } from '../rules';
 import { Particelle, creaBandiere, creaFasci, type Bandiera } from './atmosfera';
 import { buildPaddock } from './paddock';
 import { creaSpettatori, type Spettatore } from './spettatori';
+import { scegliDettagli } from './dettaglio';
 import { impostaLuceCielo, pbr, type TimeOfDay } from './graphics';
 import {
   bannerTexture,
@@ -209,6 +210,8 @@ export class World {
 
   constructor() {
     const scene = this.scene;
+    // prima di ogni disegno, per la telecamera che disegna: cavallo completo o leggero (vicino/lontano)
+    scene.onBeforeRender = (_r, _s, camera) => scegliDettagli(camera);
     this.buildSky();
     this.buildLights();
     this.buildGround();

@@ -13,6 +13,7 @@ export const assets = {
   horse: null as GLTF | null,
   rider: null as GLTF | null,
   horseReal: null as GLTF | null, // cavallo realistico (BlendSwap, CC0), usato con grafica Alta e Ultra
+  horseRealLontano: null as GLTF | null, // lo stesso cavallo con meno triangoli e le stesse ossa: ombra e distanza
   riderReal: null as GLTF | null, // cavaliere realistico (MakeHuman/MPFB, CC0), usato con grafica Alta e Ultra
   sky: null as THREE.DataTexture | null, // foto a 360° del cielo (Poly Haven, CC0)
   skyHigh: false, // true quando il cielo è quello a 2k
@@ -126,11 +127,18 @@ function loadSky(high: boolean): Promise<void> {
 }
 
 function loadHorseReal(): Promise<void> {
+  // il cavallo leggero è facoltativo: senza, si usa sempre quello completo
+  const lontano = new GLTFLoader()
+    .loadAsync(`${BASE}models/horse_real_lontano.glb`)
+    .then((g) => {
+      assets.horseRealLontano = g;
+    })
+    .catch(() => undefined);
   return new GLTFLoader()
     .loadAsync(`${BASE}models/horse_real${MOBILE ? '_m' : ''}.glb`)
-    .then((g) => {
+    .then((g) => lontano.then(() => {
       assets.horseReal = g;
-    })
+    }))
     .catch(() => undefined);
 }
 
