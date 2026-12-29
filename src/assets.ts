@@ -18,6 +18,8 @@ export const assets = {
   skyHigh: false, // true quando il cielo è quello a 2k
   /** Persone vere (MPFB, versione leggera, dal Palio de Bastioli) per la gente vicina alla pista: solo sul computer. */
   figure: {} as Partial<Record<Figura, GLTF>>,
+  copertine: {} as Record<string, HTMLImageElement>,
+  suoni: {} as Record<string, ArrayBuffer>,
 };
 
 const FIGURE: Figura[] = ['uomo', 'uomo2', 'uomo3', 'donna', 'donna2', 'donna3'];
@@ -51,7 +53,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 export async function loadAssets(progress: (p: number) => void, heavy: boolean): Promise<void> {
   const ids: RioneId[] = ['pedicino', 'badia', 'osteria'];
   let done = 0;
-  const total = ids.length + (heavy ? 5 : 3);
+  const total = ids.length + (heavy ? 5 : 3) + 2;
   const tick = () => progress(++done / total);
   const jobs: Promise<unknown>[] = [
     ...ids.map((id) =>
@@ -72,9 +74,44 @@ export async function loadAssets(progress: (p: number) => void, heavy: boolean):
     }),
     loadSky(heavy).finally(tick),
   ];
-  if (heavy) jobs.push(loadHorseReal().finally(tick), loadRiderReal().finally(tick));
-  if (!MOBILE) jobs.push(loadFigure());
+  // ciò che non è indispensabile ha un tempo massimo: con una rete lentissima si entra lo stesso (senza quel pezzo)
+  if (heavy) jobs.push(entro(loadHorseReal(), 25000).finally(tick), entro(loadRiderReal(), 25000).finally(tick));
+  if (!MOBILE) jobs.push(entro(loadFigure(), 20000));
+  jobs.push(entro(loadCopertine(), 20000).finally(tick), entro(loadSuoni(), 20000).finally(tick));
   await Promise.all(jobs);
+}
+
+/** Aspetta p, ma al massimo ms millisecondi (poi va avanti senza). */
+export function entro<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  return Promise.race([p, new Promise<undefined>((r) => setTimeout(() => r(undefined), ms))]);
+}
+
+/** Le foto delle tessere del menu: il menu si apre solo con le foto già pronte. */
+export const COPERTINE = ['palio', 'anelli', 'saracino', 'scontro'] as const;
+function loadCopertine(): Promise<unknown> {
+  return Promise.all(
+    COPERTINE.map((id) =>
+      loadImage(`${BASE}copertine/${id}.webp`)
+        .then((img) => {
+          assets.copertine[id] = img;
+        })
+        .catch(() => undefined),
+    ),
+  );
+}
+
+/** I suoni del pubblico, scaricati adesso (si decodificano al primo tocco, quando il browser lascia partire l'audio). */
+function loadSuoni(): Promise<unknown> {
+  return Promise.all(
+    (['brusio', 'tifo', 'boato', 'ohh'] as const).map((n) =>
+      fetch(`${BASE}suoni/${n}.mp3`)
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+        .then((b) => {
+          assets.suoni[n] = b;
+        })
+        .catch(() => undefined),
+    ),
+  );
 }
 
 function loadSky(high: boolean): Promise<void> {

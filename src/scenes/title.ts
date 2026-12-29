@@ -2,6 +2,7 @@
 // Rione, cavallo e (in 2) il controller di ognuno si scelgono subito dopo, nella schermata dei giocatori.
 import type * as THREE from 'three';
 import type { Game, Scene } from '../game';
+import { assets } from '../assets';
 import { input } from '../input';
 import { RIONI, RIONE_IDS } from '../rioni';
 import type { RioneId } from '../rules';
@@ -37,6 +38,8 @@ const TESSERE: Tessera[] = [
 /** Foto delle tessere (in public/copertine): si scaricano una volta e restano. */
 const foto = new Map<string, HTMLImageElement>();
 function immagine(id: string): HTMLImageElement | null {
+  const pronta = assets.copertine[id];
+  if (pronta) return pronta;
   let i = foto.get(id);
   if (!i) {
     i = new Image();
@@ -53,6 +56,43 @@ const LARGA = 172;
 const ALTA = 104;
 const PASSO = LARGA + 16;
 const FILA_Y = 392;
+
+/**
+ * Prima del menu, un pezzo per volta, si preparano i cavalieri dei tre rioni e le persone in campo (la scheda video
+ * compila i loro materiali con le luci della scena): così menu e corse partono senza scatti. Restituisce quanti pezzi
+ * restano: lo chiama la schermata di caricamento finché non arriva a 0.
+ */
+const preparati = new Set<string>();
+export function preparaUnPezzo(game: Game): number {
+  const compila = (o: THREE.Object3D) => {
+    try {
+      game.renderer.compile(o, game.world.camera, game.world.scene);
+    } catch {
+      /* non indispensabile */
+    }
+  };
+  for (const id of RIONE_IDS) {
+    if (pooledRiders(id) < 1) {
+      const r = acquireRider(RIONI[id]);
+      compila(r.root);
+      releaseRider(r);
+      return 1 + PERSONE.length;
+    }
+  }
+  for (const [role, id] of PERSONE) {
+    const k = `${role}-${id}`;
+    if (!preparati.has(k)) {
+      preparati.add(k);
+      const p = acquirePerson(role, id);
+      compila(p.root);
+      releasePerson(p);
+      return PERSONE.length - preparati.size + 1;
+    }
+  }
+  return 0;
+}
+const PERSONE: [Role, RioneId | null][] = [['giudice', null], ...RIONE_IDS.flatMap((id) => [['maestro', id], ['collaboratore', id]] as [Role, RioneId][])];
+export const PEZZI_DA_PREPARARE = RIONE_IDS.length + PERSONE.length;
 
 export class TitleScene implements Scene {
   /** Il rione dell'ultima partita (si propone per primo nella schermata dei giocatori). */
@@ -207,54 +247,9 @@ export class TitleScene implements Scene {
     this.game.go(new FinalScene(this.game, p1, rival, true));
   }
 
-  private prepT = 0;
-  private prepDone = false;
-
-  /**
-   * Nel menu, un pezzo per volta, si preparano i cavalieri dei tre rioni e le persone in campo:
-   * così le corse partono subito, senza scatti.
-   */
-  private prepare(dt: number): void {
-    if (this.prepDone) return;
-    this.prepT += dt;
-    if (this.prepT < 1.2) return;
-    this.prepT = 1;
-    for (const id of RIONE_IDS) {
-      if (pooledRiders(id) < 1) {
-        const r = acquireRider(RIONI[id]);
-        this.compile(r.root);
-        releaseRider(r);
-        return;
-      }
-    }
-    const people: [Role, RioneId | null][] = [['giudice', null], ...RIONE_IDS.flatMap((id) => [['maestro', id], ['collaboratore', id]] as [Role, RioneId][])];
-    for (const [role, id] of people) {
-      if (!this.prepared.has(`${role}-${id}`)) {
-        this.prepared.add(`${role}-${id}`);
-        const p = acquirePerson(role, id);
-        this.compile(p.root);
-        releasePerson(p);
-        return;
-      }
-    }
-    this.prepDone = true;
-  }
-
-  private readonly prepared = new Set<string>();
-
-  /** La scheda video prepara subito i materiali (con le luci della scena): niente attesa all'inizio della corsa. */
-  private compile(o: THREE.Object3D): void {
-    try {
-      this.game.renderer.compile(o, this.game.world.camera, this.game.world.scene);
-    } catch {
-      /* non indispensabile */
-    }
-  }
-
   update(dt: number): void {
     this.t += dt;
     this.cambioT += dt;
-    this.prepare(dt);
     if (this.notice) {
       this.noticeT += dt;
       if (this.noticeT > 7) this.notice = null;
