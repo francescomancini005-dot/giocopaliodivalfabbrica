@@ -687,7 +687,8 @@ export class Rider {
       } else if (n.includes('body')) {
         pelleVera(m);
       } else if (n.includes('short02')) {
-        capelliVeri(mesh, m);
+        capelliVeri(mesh, m); // mette sulla mesh un materiale opaco tutto suo
+        return;
       } else if (n.includes('eyebrow') || n.includes('eyelash')) {
         m.transparent = true;
         m.alphaTest = 0.35;
