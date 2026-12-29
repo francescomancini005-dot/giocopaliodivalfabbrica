@@ -194,19 +194,20 @@ type PbrOpts = {
   color?: THREE.ColorRepresentation;
   normal?: number;
   /** Solo sabbia: la pista (rettilinei lunghi 2·mezzo, raggio della corsia) lungo cui la sabbia è battuta e piena di impronte. */
-  usura?: { mezzo: number; raggio: number };
+  usura?: { mezzo: number; raggio: number; staccionata?: number };
 };
 
 /**
  * Variazione di colore su grande scala (rumore calcolato dalla posizione nel mondo): toglie l'effetto
  * "piastrella ripetuta" a prato e sabbia. freq in 1/metri, amp = quanto scurisce/schiarisce, tint = colore delle chiazze.
  */
-function addMacroVariation(m: THREE.Material, freq: number, amp: number, tint: [number, number, number], usura?: { mezzo: number; raggio: number }): void {
+function addMacroVariation(m: THREE.Material, freq: number, amp: number, tint: [number, number, number], usura?: { mezzo: number; raggio: number; staccionata?: number }): void {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uMacro = { value: new THREE.Vector3(freq, amp, 0) };
     sh.uniforms.uMacroTint = { value: new THREE.Vector3(...tint) };
     sh.uniforms.uCielo = LUCE_CIELO;
     sh.uniforms.uPista = { value: new THREE.Vector3(usura?.mezzo ?? 0, usura?.raggio ?? 0, usura ? 1 : 0) };
+    sh.uniforms.uStacc = { value: (usura?.staccionata ?? 0) - (usura?.raggio ?? 0) };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vMacroW;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvMacroW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -214,7 +215,7 @@ function addMacroVariation(m: THREE.Material, freq: number, amp: number, tint: [
       .replace(
         '#include <common>',
         `#include <common>
-        varying vec3 vMacroW; uniform vec3 uMacro; uniform vec3 uMacroTint; uniform vec3 uCielo; uniform vec3 uPista;
+        varying vec3 vMacroW; uniform vec3 uMacro; uniform vec3 uMacroTint; uniform vec3 uCielo; uniform vec3 uPista; uniform float uStacc; float vPiede = 0.0;
         float mHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float mNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(mHash(i), mHash(i + vec2(1, 0)), f.x), mix(mHash(i + vec2(0, 1)), mHash(i + vec2(1, 1)), f.x), f.y); }`,
@@ -240,12 +241,16 @@ function addMacroVariation(m: THREE.Material, freq: number, amp: number, tint: [
             float impronta = step(1.0 - solco * 0.85, caso) * smoothstep(0.3, 0.12, length((cf - off * 0.5) * vec2(1.0, 1.35)));
             diffuseColor.rgb *= 1.0 - solco * 0.13 - impronta * 0.16;
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.0, 0.95, 0.9), solco * 0.5); // un filo più umida
+            // ai piedi della staccionata esterna la sabbia è in ombra e un po' ammucchiata (più scura)
+            if (uStacc > 0.0) vPiede = exp(-pow((uStacc - d) / 0.9, 2.0));
           } }`,
       )
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
-        reflectedLight.indirectDiffuse += uCielo * BRDF_Lambert(diffuseColor.rgb);`,
+        reflectedLight.indirectDiffuse += uCielo * BRDF_Lambert(diffuseColor.rgb);
+        reflectedLight.indirectDiffuse *= 1.0 - vPiede * 0.45;
+        reflectedLight.directDiffuse *= 1.0 - vPiede * 0.12;`,
       );
   };
   m.customProgramCacheKey = () => `macro-${freq}-${amp}-${usura ? 'pista' : ''}`;

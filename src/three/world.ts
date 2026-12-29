@@ -331,7 +331,7 @@ export class World {
     const sandGeo = new THREE.ShapeGeometry(new THREE.Shape(outline));
     sandGeo.rotateX(-Math.PI / 2);
     // sabbia: texture PBR con i granelli in rilievo (UV in metri → ripetizione ogni 3 m)
-    const sandMat = pbr('sand', 1 / 3, { color: 0xfff2dc, normal: 1.9, usura: { mezzo: S / 2, raggio: R } }); // granelli e impronte più in rilievo
+    const sandMat = pbr('sand', 1 / 3, { color: 0xfff2dc, normal: 1.9, usura: { mezzo: S / 2, raggio: R, staccionata: RAIL_OUT } }); // granelli e impronte più in rilievo
     const sand = new THREE.Mesh(sandGeo, sandMat);
     sand.receiveShadow = true;
     this.scene.add(sand);
@@ -1065,7 +1065,7 @@ export class World {
     // finestre del paese accese di sera
     sc.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.MeshLambertMaterial | undefined;
-      if (m && m.name === 'village-houses') m.emissive.set(night ? 0x3a2408 : 0x000000);
+      if (m && m.name === 'village-houses') m.emissive.set(night ? 0x8a5a20 : 0x000000); // si accende solo una finestra su tre: più luminose
     });
   }
 

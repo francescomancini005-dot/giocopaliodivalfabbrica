@@ -187,9 +187,70 @@ function finestreAccese(): THREE.CanvasTexture {
   const [c, g] = canvas(128, 120);
   g.fillStyle = '#000';
   g.fillRect(0, 0, 128, 120);
-  g.fillStyle = '#ffb35c';
+  // vetro acceso: più chiaro in alto, più caldo in basso (come nel Palio de Bastioli)
+  const gr = g.createLinearGradient(0, 30, 0, 88);
+  gr.addColorStop(0, 'rgb(255,214,140)');
+  gr.addColorStop(1, 'rgb(232,160,84)');
+  g.fillStyle = gr;
   g.fillRect(46, 30, 36, 58);
+  // tende ai lati: lasciano passare meno luce
+  g.fillStyle = 'rgba(0,0,0,0.38)';
+  g.fillRect(46, 30, 9, 58);
+  g.fillRect(73, 30, 9, 58);
   return tex(c);
+}
+
+/**
+ * Ombra negli angoli e finestre accese a caso, per le case del paese. Ogni vertice porta (piede, gronda, seme):
+ * vicino a terra e sotto la gronda il muro riceve meno luce del cielo; di sera si accende circa una finestra su tre.
+ */
+function ombraCase(m: THREE.MeshLambertMaterial): void {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 aCasa; varying vec3 vCasa; varying float vAltezza;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvCasa = aCasa; vAltezza = (modelMatrix * vec4(transformed, 1.0)).y;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCasa; varying float vAltezza;')
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        #ifdef USE_EMISSIVEMAP
+        { vec2 cella = floor(vEmissiveMapUv) + vCasa.z * 17.0; // una finestra = un modulo della facciata
+          totalEmissiveRadiance *= step(0.68, fract(sin(dot(cella, vec2(12.9898, 78.233))) * 43758.5453)); }
+        #endif`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        { float h = vAltezza - vCasa.x;
+          float ao = mix(0.55, 1.0, smoothstep(0.0, 2.4, h)) * mix(0.8, 1.0, smoothstep(0.0, 0.9, vCasa.y - vAltezza));
+          reflectedLight.indirectDiffuse *= ao;
+          reflectedLight.directDiffuse *= mix(ao, 1.0, 0.55); }`,
+      );
+  };
+  m.customProgramCacheKey = () => 'case-ombra';
+}
+
+/** Una macchia d'ombra morbida: piena al centro, sfuma ai bordi (rettangolo arrotondato o cerchio). */
+function macchiaOmbra(tonda: boolean): THREE.CanvasTexture {
+  const [c, g] = canvas(64, 64);
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, 64, 64);
+  if (tonda) {
+    const gr = g.createRadialGradient(32, 32, 4, 32, 32, 31);
+    gr.addColorStop(0, '#fff');
+    gr.addColorStop(0.55, 'rgba(255,255,255,0.75)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 64, 64);
+  } else {
+    g.filter = 'blur(7px)';
+    g.fillStyle = '#fff';
+    g.fillRect(14, 14, 36, 36);
+  }
+  const t = tex(c);
+  t.colorSpace = THREE.NoColorSpace;
+  return t;
 }
 
 /** Coppi: file di tegole curve rosso-bruno, con ombre fra una fila e l'altra. */
@@ -333,6 +394,25 @@ function chioma(detail: number, seme: number): THREE.BufferGeometry {
   return g;
 }
 
+/**
+ * Normali "a calotta" (dai capelli del Palio de Bastioli): si piegano verso la direzione dal centro della chioma,
+ * così la luce passa morbida su tutta la pianta invece di accendere ogni bozzo a scaglie.
+ */
+function calotta(g: THREE.BufferGeometry, quanto = 0.5): THREE.BufferGeometry {
+  g.computeBoundingBox();
+  const c = g.boundingBox!.getCenter(new THREE.Vector3());
+  const p = g.getAttribute('position') as THREE.BufferAttribute;
+  const n = g.getAttribute('normal') as THREE.BufferAttribute;
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    a.fromBufferAttribute(p, i).sub(c).normalize();
+    b.fromBufferAttribute(n, i).lerp(a, quanto).normalize();
+    n.setXYZ(i, b.x, b.y, b.z);
+  }
+  return g;
+}
+
 /** Quercia: tre-quattro chiome unite su un tronco (la sagoma non è più una palla). */
 function quercia(): THREE.BufferGeometry {
   const parti = [
@@ -341,12 +421,12 @@ function quercia(): THREE.BufferGeometry {
     chioma(1, 4).scale(0.65, 0.6, 0.65).translate(-0.55, 0.8, -0.35),
     chioma(1, 6).scale(0.55, 0.5, 0.55).translate(0.1, 1.55, 0.1),
   ];
-  return mergeGeometries(parti);
+  return calotta(mergeGeometries(parti));
 }
 
 /** Pioppo (lungo il fiume): alto e stretto. */
 function pioppo(): THREE.BufferGeometry {
-  return mergeGeometries([chioma(2, 3).scale(0.5, 0.75, 0.5).translate(0, 1.05, 0), chioma(1, 5).scale(0.36, 0.4, 0.36).translate(0.12, 1.65, 0)]);
+  return calotta(mergeGeometries([chioma(2, 3).scale(0.5, 0.75, 0.5).translate(0, 1.05, 0), chioma(1, 5).scale(0.36, 0.4, 0.36).translate(0.12, 1.65, 0)]), 0.4);
 }
 
 /** Cipresso: cono mosso, più largo in basso. */
@@ -527,6 +607,8 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
   const intonaci = [0xf1e2c4, 0xe9cfa6, 0xe8b98c, 0xf3ead6, 0xdcc19b, 0xe6c7a0, 0xf0d9b5, 0xd9a77e].map((c) => new THREE.Color(c));
   const tinteTetto = [0xd8a890, 0xc89a85, 0xe6b8a0, 0xbfa08c].map((c) => new THREE.Color(c));
   const occupato: [number, number, number][] = [];
+  /** Macchie d'ombra a terra sotto case e alberi: x, z, larghezza, profondità, direzione, forza, tonda. */
+  const ombre: [number, number, number, number, number, number, boolean][] = [];
   const libero = (x: number, z: number, raggio: number) => occupato.every(([ox, oz, or]) => Math.hypot(x - ox, z - oz) > raggio + or);
   /** Una casa: w lungo la strada, d in profondità, piani di 3 m; rot = direzione della strada. */
   const casa = (x: number, z: number, rot: number, w: number, d: number, piani: number, muro: Muro) => {
@@ -541,7 +623,18 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
     }
     const h = piani * MOD_H;
     const b = corpo(w, h + 1.2, d).translate(0, (h + 1.2) / 2 - 1.2, 0).rotateY(-rot).translate(x, y, z);
+    // per l'ombra negli angoli: il piede (terreno più alto sotto la casa), la gronda e un seme per le finestre accese
+    let piede = -Infinity;
+    for (const [dx, dz] of [[-w / 2, -d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [w / 2, d / 2], [0, 0]]) {
+      piede = Math.max(piede, ground(x + dx * Math.cos(rot) - dz * Math.sin(rot), z + dx * Math.sin(rot) + dz * Math.cos(rot)));
+    }
+    const nv = b.getAttribute('position').count;
+    const dati = new Float32Array(nv * 3);
+    const seme = (Math.abs(Math.sin(x * 12.9898 + z * 78.233)) * 43758.5453) % 97; // senza toccare la sequenza casuale del paese
+    for (let i = 0; i < nv; i++) dati.set([Math.min(piede, y + 0.8), y + h, seme], i * 3);
+    b.setAttribute('aCasa', new THREE.BufferAttribute(dati, 3));
     pareti[muro].push(muro === 'intonaco' ? tint(b, intonaci[Math.floor(r() * intonaci.length)]) : b);
+    ombre.push([x, z, w + 3, d + 3, rot, 0.42, false]);
     // falde parallele al lato lungo
     const lungoW = w >= d;
     const t = tetto(lungoW ? d : w, lungoW ? w : d, 1.6 + r() * 0.8).rotateY(lungoW ? Math.PI / 2 : 0).rotateY(-rot).translate(x, y + h, z);
@@ -603,6 +696,7 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
     const geo = mergeGeometries(pareti[muro].map((g) => (g.getAttribute('color') ? g : tint(g, new THREE.Color(1, 1, 1)))));
     const mat = new THREE.MeshLambertMaterial({ map: facciata(muro, muro.length * 7), vertexColors: true, emissiveMap: accese });
     mat.name = 'village-houses'; // di sera le finestre si accendono
+    ombraCase(mat);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     scene.add(mesh);
@@ -757,6 +851,10 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
     vento(mat, uTime, forzaVento);
     const mesh = new THREE.InstancedMesh(geo, mat, lista.length);
     lista.forEach(([x, y, z, s, h], i) => {
+      // macchia d'ombra sotto la chioma, spostata dalla parte opposta al sole (gli alberi non fanno ombre vere)
+      const alto = y - ground(x, z) + h;
+      // il sole del pomeriggio arriva da ovest-sud (−x, +z): l'ombra della chioma cade verso +x, −z
+      ombre.push([x + alto * 0.55, z - alto * 0.42, s * 2.7, s * 2.4, -0.66, 0.55, true]);
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * 6.28);
       m.compose(v.set(x, y, z), q, sc.set(s, h, s));
       mesh.setMatrixAt(i, m);
@@ -892,4 +990,65 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
     tm.setMatrixAt(i, m);
   });
   scene.add(tm);
+
+  // ---------------------------------------------------------------- ombre a terra: case e alberi poggiano sul terreno
+  // Ogni macchia è una piccola griglia che segue il terreno disegnato (che è più grezzo della funzione dell'altezza).
+  const passo = size / seg;
+  const visto = (x: number, z: number) => {
+    const gx = (x + 150 + size / 2) / passo;
+    const gz = (z + size / 2) / passo;
+    const x0 = Math.floor(gx);
+    const z0 = Math.floor(gz);
+    const fx = gx - x0;
+    const fz = gz - z0;
+    const h = (i: number, k: number) => ground((x0 + i) * passo - size / 2 - 150, (z0 + k) * passo - size / 2);
+    return (h(0, 0) * (1 - fx) + h(1, 0) * fx) * (1 - fz) + (h(0, 1) * (1 - fx) + h(1, 1) * fx) * fz;
+  };
+  for (const tonda of [false, true]) {
+    const lista = ombre.filter((o) => o[6] === tonda);
+    if (!lista.length) continue;
+    const N = 4;
+    const posA = new Float32Array(lista.length * (N + 1) * (N + 1) * 3);
+    const uvA = new Float32Array(lista.length * (N + 1) * (N + 1) * 2);
+    const colA = new Float32Array(lista.length * (N + 1) * (N + 1) * 3);
+    const idx: number[] = [];
+    lista.forEach(([x, z, w, d, rot, forza], o) => {
+      const base = o * (N + 1) * (N + 1);
+      for (let j = 0; j <= N; j++) {
+        for (let i = 0; i <= N; i++) {
+          const lx = (i / N - 0.5) * w;
+          const lz = (j / N - 0.5) * d;
+          const px = x + lx * Math.cos(rot) - lz * Math.sin(rot);
+          const pz = z + lx * Math.sin(rot) + lz * Math.cos(rot);
+          const k = base + j * (N + 1) + i;
+          posA.set([px, visto(px, pz) + 0.12, pz], k * 3);
+          uvA.set([i / N, j / N], k * 2);
+          colA.set([forza, forza, forza], k * 3);
+        }
+      }
+      for (let j = 0; j < N; j++) {
+        for (let i = 0; i < N; i++) {
+          const a = base + j * (N + 1) + i;
+          idx.push(a, a + N + 1, a + 1, a + 1, a + N + 1, a + N + 2);
+        }
+      }
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(posA, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uvA, 2));
+    g.setAttribute('color', new THREE.BufferAttribute(colA, 3));
+    g.setIndex(idx);
+    // trasparenza = macchia × forza (la forza sta nel colore del vertice, letto come alfa)
+    const mat = new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: macchiaOmbra(tonda), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    mat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 color; varying float vForza;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvForza = color.r;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vForza;').replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\ndiffuseColor.a *= vForza;');
+    };
+    mat.customProgramCacheKey = () => 'ombra-terra';
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.name = tonda ? 'ombre-alberi' : 'ombre-case';
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 1;
+    scene.add(mesh);
+  }
 }
