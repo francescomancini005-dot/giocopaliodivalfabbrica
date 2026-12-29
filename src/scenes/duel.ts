@@ -29,6 +29,7 @@ import { EndScene } from './end';
 import { CagePath, cageFidget, fidgetPose, pushOutOfCages } from '../cage';
 import { EV_RIVAL_THRUST, EV_THRUST, Playback, Recorder, lerp, wantReplay, type BaseFrame } from '../replay';
 import { drawReplayCard } from '../replayui';
+import { Affondo, PUNTA, assesta, drawAnelloTempo, drawScrittaAffondo, secondiAlContatto } from '../contatto';
 
 /** Un fotogramma del replay: i due cavalieri (x, z, direzione, metri fatti, velocità) e le punte delle lance. */
 interface DuoFrame extends BaseFrame {
@@ -44,8 +45,9 @@ const GRIP = 10.6;
 const ACC = 4.5;
 const SLOWMO = 0.34;
 const SLOWMO_REACH = 0.55;
-const AIM_WINDOW = 11;
-const REACH_WINDOW = 15;
+const REACH_WINDOW = 15; // da qui parte la mira
+/** Allungandosi la punta arriva più avanti: si tocca il dischetto un attimo prima (ma si trema di più). */
+const ALLUNGO = 0.9;
 const DISK_CM = 7;
 const TIE_WINDOW = 0.08;
 const COUNTDOWN = 60;
@@ -77,6 +79,8 @@ interface Aim {
   stick: boolean;
   mx: number;
   my: number;
+  startD: number;
+  affondo: Affondo;
 }
 
 /** Un giocatore: cavallo, cavaliere, telecamera e tutto lo stato della sua prova (nel suo sistema di riferimento). */
@@ -547,7 +551,11 @@ export class DuelScene implements Scene {
     if (this.phase === 'prestart') {
       if (this.readyT >= 0.5) this.enterCage(p);
     }
-    else if ((this.phase === 'run' || this.phase === 'outcome') && p.aim && !p.aim.resolved) this.shoot(p, false);
+    else if ((this.phase === 'run' || this.phase === 'outcome') && p.aim && !p.aim.resolved) {
+      // il tasto è l'AFFONDO: conta solo nell'ultimo attimo prima del contatto
+      const ok = p.aim.affondo.premi(this.mancano(p, p.aim), p.aim.reach ? 0.85 : 1);
+      if (ok === 'AFFONDO!') this.game.sfx.beep(true);
+    }
   }
 
   padPress(k: PadButton, pad: number): boolean {
@@ -608,6 +616,7 @@ export class DuelScene implements Scene {
       // finché non si è deciso chi usa cosa il tempo è fermo
       if (this.ready) this.updatePrestart(dt);
     } else if (this.phase === 'run' || this.phase === 'outcome') {
+      this.tempoComune = this.calcolaTempoComune();
       for (const p of this.pilots) this.updatePilot(p, dt);
       this.checkFalls();
       this.checkOutcome();
@@ -622,6 +631,31 @@ export class DuelScene implements Scene {
     }
     this.placeRiders(dt);
     for (const p of this.pilots) this.updateCamera(p, dt);
+  }
+
+  /** Velocità del tempo di gara per entrambi i giocatori (1 = normale). */
+  private tempoComune = 1;
+
+  private calcolaTempoComune(): number {
+    let ts = 1;
+    for (const p of this.pilots) {
+      if (p.aim && !p.aim.resolved) ts = Math.min(ts, p.aim.reach ? SLOWMO_REACH : SLOWMO);
+      ts = Math.min(ts, impactScale(p.impactT));
+    }
+    return ts;
+  }
+
+  /** Metri di corsa a cui la punta tocca il dischetto (allungandosi un po' prima). */
+  private contatto(a: Aim): number {
+    return FINAL_PATH.targetD - PUNTA - (a.reach ? ALLUNGO : 0);
+  }
+
+  private mancano(p: Pilot, a: Aim): number {
+    return secondiAlContatto(this.contatto(a) - p.d, p.v, this.tempoComune);
+  }
+
+  private nellaFinestra(p: Pilot, a: Aim): boolean {
+    return this.mancano(p, a) <= Affondo.finestra(a.reach ? 0.85 : 1);
   }
 
   private updatePilot(p: Pilot, dt: number): void {
@@ -656,7 +690,9 @@ export class DuelScene implements Scene {
     }
     if (p.impactT >= 0 && p.impactT < IMPACT_DUR) p.impactT += dt;
     // ognuno ha il suo tempo di gara: mirando scorre al rallentatore (solo per lui)
-    const gdt = (p.aim ? dt * (p.aim.reach && !p.aim.resolved ? SLOWMO_REACH : SLOWMO) : dt) * impactScale(p.impactT);
+    // rallentatore condiviso: quando uno dei due mira rallentano tutti e due, così chi arriva primo sullo schermo
+    // è chi arriva primo davvero (e il replay mostra lo stesso ordine del verdetto)
+    const gdt = dt * this.tempoComune;
     p.t += gdt;
     this.movePilot(p, gdt, this.phase === 'run' && !p.aim && p.holdT === 0);
     if (p.aim) this.updateAim(p, dt);
@@ -789,6 +825,7 @@ export class DuelScene implements Scene {
     p.aim = {
       t: 0, feel: new AimFeel(), kx: 0, w1, w2: w1 * 1.41, p1: Math.random() * 6.28, p2: Math.random() * 6.28, cx: shift,
       tipX: 0, tipY: 0, resolved: false, hit: false, resultText: '', resultT: 0, reach: false, wobble: 1, stick: false, mx: 0, my: 0,
+      startD: p.d, affondo: new Affondo(),
     };
     if (Math.abs(p.o) > 0.8) p.say(p.o > 0 ? 'Troppo stretto!' : 'Troppo largo!');
   }
@@ -810,7 +847,9 @@ export class DuelScene implements Scene {
     p.rider.setReach(c.reach);
     a.wobble += ((a.reach ? 1.3 : 1) - a.wobble) * Math.min(1, dt * 6);
     a.feel.update(dt, c.spur, p.rider.stridePhase, p.rider.calmPhase);
-    const m0 = a.feel.mul * p.horse.calm * diff().wobble * (1 + 0.5 * p.stamina.tired) * (1 + 0.5 * p.startNerv);
+    a.affondo.update(dt);
+    // negli ultimi metri il braccio si assesta; l'affondo al momento giusto lo irrigidisce
+    const m0 = a.feel.mul * p.horse.calm * diff().wobble * (1 + 0.5 * p.stamina.tired) * (1 + 0.5 * p.startNerv) * assesta(this.contatto(a) - p.d) * a.affondo.tremolio;
     const shake = a.reach ? 0.45 * Math.sin(a.t * 13) : 0;
     const oscX = 3.6 * a.wobble * m0 * Math.sin(a.w1 * a.t + a.p1) + 0.4 * a.feel.env * Math.sin(a.t * 5.3) + shake;
     const oscY = 2.7 * a.wobble * m0 * Math.sin(a.w2 * a.t + a.p2) + 1.2 * a.feel.bob * (1 - 0.5 * a.feel.focus) + shake * 0.7;
@@ -833,25 +872,14 @@ export class DuelScene implements Scene {
       a.tipX = a.cx + a.kx + oscX + wind;
       a.tipY = oscY;
     }
-    if (p.queuedShot > 0) {
-      p.queuedShot -= dt;
-      if (FINAL_PATH.targetD - p.d <= AIM_WINDOW * diff().zone || a.reach) {
-        p.queuedShot = 0;
-        this.shoot(p, false);
-      }
-    }
-    if (!a.resolved && p.d >= FINAL_PATH.targetD + 0.5) this.shoot(p, true);
+    // la punta tocca il dischetto: il tempo scade e conta l'istante esatto del contatto
+    if (!a.resolved && p.d >= this.contatto(a)) this.shoot(p, false);
   }
 
   private shoot(p: Pilot, timeout: boolean): void {
     const a = p.aim;
     if (!a || a.resolved) return;
-    const far = FINAL_PATH.targetD - p.d > AIM_WINDOW * diff().zone;
-    if (!timeout && far && !a.reach) {
-      if (FINAL_PATH.targetD - p.d - AIM_WINDOW * diff().zone < 3) p.queuedShot = 0.6;
-      else p.say('Troppo lontano: allungati!');
-      return;
-    }
+    const far = a.reach;
     a.resolved = true;
     p.shotDone = true;
     const tol = DISK_CM / 2 - (a.reach ? 0.45 : 0.2) + diff().tol;
@@ -869,7 +897,7 @@ export class DuelScene implements Scene {
       this.pendingEv[p.side] = p.side === 0 ? EV_THRUST : EV_RIVAL_THRUST;
     }
     if (a.hit) {
-      p.hitAt = p.t;
+      p.hitAt = p.t - Math.max(0, p.d - this.contatto(a)) / Math.max(1, p.v); // l'istante del contatto
       this.game.sfx.hit();
       const wh = p.headingWorld(p.mh);
       this.game.world.splinters(this.tipWorld(p, a), Math.cos(wh), Math.sin(wh), 10);
@@ -956,7 +984,7 @@ export class DuelScene implements Scene {
       const i = p.side;
       if (p.aim && !p.aim.resolved) this.lastTip[i] = this.tipWorld(p, p.aim);
       // il colpo si vede quando la lancia arriva davvero al dischetto
-      const held = this.pendingEv[i] !== 0 && p.d < FINAL_PATH.targetD - 1.8 && !(this.phase === 'outcome' && this.phaseT > 2.3);
+      const held = false; // il colpo avviene proprio al contatto: nel replay si vede subito
       if (!held) {
         ev |= this.pendingEv[i];
         this.pendingEv[i] = 0;
@@ -1365,9 +1393,9 @@ export class DuelScene implements Scene {
 
   /** Comandi del giocatore, scritti in breve. */
   private controlsLabel(p: Pilot, aiming: boolean): string {
-    if (typeof p.src === 'number') return aiming ? 'L2 + levetta mira · □ colpisce · R1 allunga' : 'R2 sprona · ○ frena · levetta gira';
-    if (p.src === 'wasd') return aiming ? 'A/D mira · SPAZIO colpisce · E allunga' : 'W sprona · S frena · A/D gira';
-    return aiming ? '←/→ mira · INVIO colpisce · SHIFT DX allunga' : '↑ sprona · ↓ frena · ←/→ gira';
+    if (typeof p.src === 'number') return aiming ? 'L2 + levetta mira · □ affondo all’ultimo · R1 allunga' : 'R2 sprona · ○ frena · levetta gira';
+    if (p.src === 'wasd') return aiming ? 'A/D mira · SPAZIO affondo all’ultimo · E allunga' : 'W sprona · S frena · A/D gira';
+    return aiming ? '←/→ mira · INVIO affondo all’ultimo · SHIFT DX allunga' : '↑ sprona · ↓ frena · ←/→ gira';
   }
 
   private sourceLabel(p: Pilot): string {
@@ -1513,20 +1541,22 @@ export class DuelScene implements Scene {
     const x0 = HW / 2 - 165;
     const y0 = 60;
     const w = 220; // a destra resta posto per "ALLUNGO (tasto)"
-    const left = Math.max(0, FINAL_PATH.targetD - p.d);
-    const px = (m: number) => x0 + w * (1 - Math.min(REACH_WINDOW, m) / REACH_WINDOW);
-    const zone = AIM_WINDOW * diff().zone;
+    // quanto manca al contatto della punta; oro = l'ultimo attimo, quello dell'affondo
+    const span = Math.max(1, this.contatto(a) - a.startD);
+    const left = Math.max(0, this.contatto(a) - p.d);
+    const px = (m: number) => x0 + w * (1 - Math.min(span, m) / span);
+    const zone = Affondo.finestra(a.reach ? 0.85 : 1) * Math.max(1, p.v) * this.tempoComune;
     g.fillStyle = 'rgba(10,9,8,0.75)';
     g.beginPath();
     g.roundRect(x0 - 6, y0 - 6, w + 12, 24, 8);
     g.fill();
-    g.fillStyle = 'rgba(242,196,12,0.7)';
-    g.fillRect(x0, y0, px(zone) - x0, 12);
-    g.fillStyle = left <= zone ? '#4caf50' : 'rgba(76,175,80,0.55)';
+    g.fillStyle = 'rgba(255,255,255,0.18)';
+    g.fillRect(x0, y0, w, 12);
+    g.fillStyle = left <= zone ? COL.gold : 'rgba(226,184,74,0.5)';
     g.fillRect(px(zone), y0, x0 + w - px(zone), 12);
     g.fillStyle = '#fff';
     g.fillRect(px(left) - 1.5, y0 - 2, 3, 16);
-    text(g, left <= zone ? 'ORA!' : `ALLUNGO (${this.reachKey(p)})`, x0 + w + 12, y0 + 11, 13, { color: left <= zone ? '#7dff8a' : '#ffd27a', weight: 'bold', font: SANS, shadow: true });
+    text(g, left <= zone ? 'AFFONDO!' : a.reach ? 'ALLUNGATO' : `ALLUNGA (${this.reachKey(p)})`, x0 + w + 12, y0 + 11, 13, { color: left <= zone ? COL.gold : '#ffd27a', weight: 'bold', font: SANS, shadow: true });
     // il bersaglio e l'avversario
     const oth = this.pilots[1 - p.side];
     const oLeft = Math.max(0, FINAL_PATH.targetD - oth.d);
@@ -1535,9 +1565,11 @@ export class DuelScene implements Scene {
     const q = this.tipWorld(p, a).project(p.cam);
     const x = ((q.x + 1) / 2) * HW;
     const y = ((1 - q.y) / 2) * H;
-    const calm = a.feel.calmNow && !a.reach;
-    g.strokeStyle = calm ? '#6dff7a' : '#fff';
-    g.lineWidth = calm ? 3 : 2.2;
+    const calm = this.nellaFinestra(p, a);
+    drawAnelloTempo(g, x, y, 26, (this.contatto(a) - p.d) / Math.max(0.1, this.contatto(a) - a.startD), calm, a.affondo);
+    drawScrittaAffondo(g, x, y, a.affondo);
+    g.strokeStyle = '#fff';
+    g.lineWidth = 2.2;
     g.beginPath();
     g.arc(x, y, 7 + 5 * a.feel.env * (1 - 0.4 * a.feel.focus), 0, Math.PI * 2);
     g.moveTo(x - 15, y);

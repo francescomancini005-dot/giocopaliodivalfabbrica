@@ -11,6 +11,7 @@ import { diff } from '../difficulty';
 import { Stamina, accelOf, horseOf, lapFactor, nervRate, type HorseStats } from '../horses';
 import { EV_RIVAL_THRUST, EV_THRUST, Playback, Recorder, lerp, wantReplay, type BaseFrame } from '../replay';
 import { drawReplayCard } from '../replayui';
+import { Affondo, PUNTA, assesta, drawAnelloTempo, drawScrittaAffondo, secondiAlContatto } from '../contatto';
 import { drawAimLens } from '../aimlens';
 import { IMPACT_DUR, impactScale, impactView } from '../three/impactcam';
 import { EyeBlend, EyeCam, getAimView } from '../three/eyecam';
@@ -36,8 +37,9 @@ const GRIP = 10.6; // accelerazione laterale massima prima di allargarsi: tenuta
 const ACC = 4.5;
 const SLOWMO = 0.34; // rallentatore più leggero dello Anelli: si sente la velocità
 const SLOWMO_REACH = 0.55; // allungandosi il cavallo va quasi a velocità piena
-const AIM_WINDOW = 11; // da qui si arriva al bersaglio con la lancia normale
-const REACH_WINDOW = 15; // allungandosi si può colpire già da qui
+const REACH_WINDOW = 15; // da qui parte la mira
+/** Allungandosi la punta arriva più avanti: si tocca il dischetto un attimo prima (ma si trema di più). */
+const ALLUNGO = 0.9;
 const DISK_CM = 7;
 const TIE_WINDOW = 0.08; // secondi: colpi più vicini di così sono contemporanei
 
@@ -73,6 +75,8 @@ interface Aim {
   mouse: boolean;
   mx: number;
   my: number;
+  startD: number;
+  affondo: Affondo;
 }
 
 type Phase = 'prestart' | 'ready' | 'run' | 'outcome' | 'replay' | 'pause';
@@ -232,7 +236,7 @@ export class FinalScene implements Scene {
     // il rivale tiene una media di circa 11 m/s sul percorso (più veloce se è bravo o se ha un cavallo veloce)
     const gfr = groundFactor(this.cond);
     const avg = clamp(gauss((11.2 + (skill - 0.82) * 6) * lapFactor(this.rivalHorse) * gfr.vmax, 0.35), 10, 13);
-    this.aiArrive = FINAL_PATH.targetD / avg;
+    this.aiArrive = (FINAL_PATH.targetD - PUNTA) / avg; // istante del contatto della sua punta
     this.simulateRival(skill);
     this.startHeld = false;
     this.startBonus = 0;
@@ -327,7 +331,7 @@ export class FinalScene implements Scene {
       else v = Math.max(vt, v - 5.5 * dt);
       d += v * dt;
       t += dt;
-      if (arrive < 0 && d >= FINAL_PATH.targetD) arrive = t;
+      if (arrive < 0 && d >= FINAL_PATH.targetD - PUNTA) arrive = t; // la punta del rivale tocca il suo dischetto
       tb.push(Math.min(FINAL_LEN - 0.5, d));
     }
     // a volte la sbandata finisce a terra: più spesso con la sabbia pesante
@@ -369,7 +373,6 @@ export class FinalScene implements Scene {
     this.mh = c.h;
     this.yawRate = 0;
   }
-  private queuedShot = 0;
   private pauseT = 0;
   private bothInT = 0; // da quanto sono in gabbia tutti e due
 
@@ -743,7 +746,10 @@ export class FinalScene implements Scene {
           a.wobble += ((a.reach ? 1.3 : 1) - a.wobble) * Math.min(1, dt * 6); // allungati si trema solo un po' di più
           // ritmo del galoppo e respiro trattenuto (W), come nelle altre prove
           a.feel.update(dt, c.spur, this.meRider.stridePhase, this.meRider.calmPhase);
-          const m0 = a.feel.mul * this.horse.calm * diff().wobble * (1 + 0.5 * this.stamina.tired) * (1 + 0.5 * this.startNerv);
+          a.affondo.update(dt);
+          this.lastTs = gdt / Math.max(1e-4, dt);
+          // negli ultimi metri il braccio si assesta; l'affondo al momento giusto lo irrigidisce
+          const m0 = a.feel.mul * this.horse.calm * diff().wobble * (1 + 0.5 * this.stamina.tired) * (1 + 0.5 * this.startNerv) * assesta(this.contatto(a) - this.d) * a.affondo.tremolio;
           const shake = a.reach ? 0.45 * Math.sin(a.t * 13) : 0;
           const oscX = 3.6 * a.wobble * m0 * Math.sin(a.w1 * a.t + a.p1) + 0.4 * a.feel.env * Math.sin(a.t * 5.3) + shake;
           const oscY = 2.7 * a.wobble * m0 * Math.sin(a.w2 * a.t + a.p2) + 1.2 * a.feel.bob * (1 - 0.5 * a.feel.focus) + shake * 0.7;
@@ -772,14 +778,8 @@ export class FinalScene implements Scene {
             a.tipX = a.cx + a.kx + oscX + wind;
             a.tipY = oscY;
           }
-          if (this.queuedShot > 0) {
-            this.queuedShot -= dt;
-            if (FINAL_PATH.targetD - this.d <= AIM_WINDOW * diff().zone || a.reach) {
-              this.queuedShot = 0;
-              this.shoot(false);
-            }
-          }
-          if (!a.resolved && this.d >= FINAL_PATH.targetD + 0.5) this.shoot(true);
+          // la punta tocca il dischetto: il tempo scade e conta l'istante esatto del contatto
+          if (!a.resolved && this.d >= this.contatto(a)) this.shoot(false);
         } else {
           a.resultT += dt;
           if (a.resultT > 1.1) {
@@ -996,19 +996,29 @@ export class FinalScene implements Scene {
     this.aim = {
       t: 0, feel: new AimFeel(), kx: 0, w1, w2: w1 * 1.41, p1: Math.random() * 6.28, p2: Math.random() * 6.28, cx: shift,
       tipX: 0, tipY: 0, resolved: false, hit: false, resultText: '', resultT: 0, reach: false, wobble: 1, mouse: false, mx: 0, my: 0,
+      startD: this.d, affondo: new Affondo(),
     };
     if (Math.abs(this.o) > 0.8) this.say(this.o > 0 ? 'Troppo stretto!' : 'Troppo largo!'); // la staccionata è a destra
   }
 
+  /** Metri di corsa a cui la punta tocca il dischetto (allungandosi un po' prima). */
+  private contatto(a: Aim): number {
+    return FINAL_PATH.targetD - PUNTA - (a.reach ? ALLUNGO : 0);
+  }
+
+  private lastTs = 1;
+
+  private mancano(a: Aim): number {
+    return secondiAlContatto(this.contatto(a) - this.d, this.v, this.lastTs);
+  }
+
+  private nellaFinestra(a: Aim): boolean {
+    return this.mancano(a) <= Affondo.finestra(a.reach ? 0.85 : 1);
+  }
+
   private shoot(timeout: boolean): void {
     const a = this.aim!;
-    const far = FINAL_PATH.targetD - this.d > AIM_WINDOW * diff().zone;
-    if (!timeout && far && !a.reach) {
-      // un attimo prima della distanza giusta: il colpo parte appena ci si arriva
-      if (FINAL_PATH.targetD - this.d - AIM_WINDOW * diff().zone < 3) this.queuedShot = 0.6;
-      else this.say(input.touchUI ? 'Troppo lontano: tieni ALLUNGA!' : 'Troppo lontano: allungati con E!');
-      return;
-    }
+    const far = a.reach;
     a.resolved = true;
     this.myShotDone = true;
     // allungati la presa è più incerta
@@ -1026,7 +1036,8 @@ export class FinalScene implements Scene {
       this.pendingEv |= EV_THRUST;
     }
     if (a.hit) {
-      this.myHitAt = this.t;
+      // l'istante del contatto, non quello del fotogramma (che può averlo appena superato)
+      this.myHitAt = this.t - Math.max(0, this.d - this.contatto(a)) / Math.max(1, this.v);
       this.game.sfx.hit();
       this.game.world.splinters(this.tipWorld(a), Math.cos(this.mh), Math.sin(this.mh), 10);
     } else {
@@ -1113,7 +1124,8 @@ export class FinalScene implements Scene {
     // nel replay il mio colpo si vede quando la lancia arriva davvero al dischetto
     if (a && !a.resolved) this.lastTip = this.tipWorld(a);
     const mine = this.pendingEv & EV_THRUST;
-    const held = mine !== 0 && this.d < FINAL_PATH.targetD - 1.8 && !(this.phase === 'outcome' && this.phaseT > 2.3);
+    // il colpo ora avviene proprio al contatto: nel replay si vede subito, senza aspettare
+    const held = mine !== 0 && false;
     this.rec.push({
       dt: this.lastGdt,
       ev: held ? this.pendingEv & ~EV_THRUST : this.pendingEv,
@@ -1146,6 +1158,7 @@ export class FinalScene implements Scene {
     this.replayFrom = Math.max(0, first - 2.4);
     this.replayTo = Math.min(pb.total, last + 0.5);
     this.replayPass = 0;
+    this.fermoT = 0;
     pb.seek(this.replayFrom);
     this.replay = pb;
     this.replayT = 0;
@@ -1155,6 +1168,8 @@ export class FinalScene implements Scene {
     this.phase = 'replay';
     this.camInit = false;
   }
+
+  private fermoT = 0;
 
   /** Velocità: normale nella rincorsa, rallentatore spinto attorno ai colpi. */
   private replaySpeed(t: number): number {
@@ -1173,7 +1188,10 @@ export class FinalScene implements Scene {
       this.game.world.finalDisks.forEach((d) => (d.visible = true));
       this.camInit = false;
     }
-    const hold = this.replayT < 0.4;
+    // dall'alto, sul primo contatto il replay si ferma un attimo (fotofinish)
+    if (this.replayPass === 1 && pb.t >= this.replayHit && this.fermoT < 0.9) this.fermoT += dt;
+    const fermo = this.replayPass === 1 && pb.t >= this.replayHit && this.fermoT < 0.9;
+    const hold = this.replayT < 0.4 || fermo;
     const step = hold ? 0 : dt * this.replaySpeed(pb.t);
     const ev = pb.advance(step);
     const { a, b, f } = pb.sample();
@@ -1375,7 +1393,11 @@ export class FinalScene implements Scene {
       pressButtons(this.buttons, x, y);
       return;
     }
-    if (this.aim && !this.aim.resolved && isShotTap(x, y)) this.shoot(false);
+    // il tasto è l'AFFONDO: conta solo nell'ultimo attimo prima del contatto
+    if (this.aim && !this.aim.resolved && isShotTap(x, y)) {
+      const ok = this.aim.affondo.premi(this.mancano(this.aim), this.aim.reach ? 0.85 : 1);
+      if (ok === 'AFFONDO!') this.game.sfx.beep(true);
+    }
   }
 
   up(): void {}
@@ -1424,7 +1446,7 @@ export class FinalScene implements Scene {
       const col = this.outcome.winner === this.me.id ? '#7dff8a' : this.outcome.winner ? '#ff8a8a' : '#ffffff';
       text(g, this.outcome.text, W / 2, 110, 30, { color: col, align: 'center', weight: 'bold', shadow: true, font: SANS });
     }
-    if (this.phase === 'run') drawTouchControls(g, !!this.aim && !this.aim.resolved, true, !!this.aim?.feel.calmNow && !this.aim?.reach);
+    if (this.phase === 'run') drawTouchControls(g, !!this.aim && !this.aim.resolved, true, !!this.aim && !this.aim.resolved && this.nellaFinestra(this.aim));
     // prima del via: joystick per muoversi fuori dalla gabbia
     if (this.phase === 'prestart' && !this.inCage && this.enterT < 0) drawTouchControls(g, false, false);
     if (this.phase === 'pause') {
@@ -1456,6 +1478,34 @@ export class FinalScene implements Scene {
         footer = gap <= TIE_WINDOW ? `Colpi insieme (${gap.toFixed(2).replace('.', ',')} s): 0 a 0` : `${first.name} prima di ${gap.toFixed(2).replace('.', ',')} s`;
       } else if (this.outcome?.winner) footer = `Prova a ${RIONI[this.outcome.winner].name}`;
     }
+    // cronometro: l'istante del contatto di ciascuno, al centesimo
+    if (pb.t >= this.replayHit) {
+      const t = (x: number | null) => (x === null ? '—' : `${x.toFixed(2).replace('.', ',')} s`);
+      const mio = this.myHitAt;
+      const suo = this.aiHits ? this.aiArrive : null;
+      footer = `${this.me.name} ${t(mio)}  ·  ${this.rival.name} ${t(suo)}`;
+      // "PRIMO" sopra chi ha toccato per primo
+      const w = this.outcome?.winner;
+      if (w) {
+        const rider = w === this.me.id ? this.meRider : this.rivalRider;
+        const v = rider.root.getWorldPosition(new THREE.Vector3()).setY(3.2).project(this.game.world.camera);
+        if (v.z < 1) {
+          const q = daTelecamera(v);
+          g.save();
+          g.font = `800 ${Math.round(18 * 1.12)}px ${SANS}`;
+          const tw = g.measureText('PRIMO').width + 24;
+          g.fillStyle = 'rgba(14,13,12,0.9)';
+          g.beginPath();
+          g.roundRect(q.x - tw / 2, q.y - 16, tw, 28, 14);
+          g.fill();
+          g.strokeStyle = COL.gold;
+          g.lineWidth = 1.5;
+          g.stroke();
+          g.restore();
+          text(g, 'PRIMO', q.x, q.y - 1, 18, { color: COL.gold, align: 'center', baseline: 'middle', weight: '800', font: SANS, spacing: 2 });
+        }
+      }
+    }
     const span = Math.max(0.01, this.replayTo - this.replayFrom);
     drawReplayCard(g, {
       title: this.isPhotoFinish() ? 'Fotofinish' : `Scontro Diretto · prova ${this.prova}`,
@@ -1485,9 +1535,12 @@ export class FinalScene implements Scene {
       this.drawDistance(g);
       const p = this.tipWorld(a).project(this.game.world.camera);
       const { x, y } = daTelecamera(p);
-      const calm = a.feel.calmNow && !a.reach;
-      g.strokeStyle = calm ? '#6dff7a' : '#fff';
-      g.lineWidth = calm ? 3.5 : 2.5;
+      const calm = this.nellaFinestra(a);
+      const resta = (this.contatto(a) - this.d) / Math.max(0.1, this.contatto(a) - a.startD);
+      drawAnelloTempo(g, x, y, 30, resta, calm, a.affondo);
+      drawScrittaAffondo(g, x, y, a.affondo);
+      g.strokeStyle = '#fff';
+      g.lineWidth = 2.5;
       g.beginPath();
       g.arc(x, y, 8 + 6 * a.feel.env * (1 - 0.4 * a.feel.focus), 0, Math.PI * 2);
       g.moveTo(x - 18, y);
@@ -1505,7 +1558,7 @@ export class FinalScene implements Scene {
       g.fill();
       drawAimLens(g, { kind: 'disk', sizeCm: DISK_CM, tipX: a.tipX, tipY: a.tipY, calm }, W - 92, 262, 70);
       g.globalAlpha = 0.75 + 0.25 * Math.sin(a.t * 9);
-      text(g, input.touchUI ? 'Premi COLPISCI · ◀ ▶ spostano la lancia' : hint(a.mouse ? 'CLIC SINISTRO per colpire!' : 'SPAZIO o clic per colpire · A/D o tasto destro per mirare', a.mouse ? '□ per colpire!' : '□ per colpire · tieni L2 e muovi la levetta per mirare'), W / 2, H - 120, a.mouse ? 30 : 22, { color: '#fff', align: 'center', baseline: 'middle', weight: 'bold', shadow: true, font: SANS });
+      text(g, input.touchUI ? 'Al contatto si colpisce da solo · AFFONDO all’ultimo · ALLUNGA: tocchi prima' : hint(a.mouse ? 'CLIC SINISTRO = affondo, all’ultimo attimo · E = allunga' : 'Al contatto si colpisce da solo · SPAZIO = affondo · E = allunga (tocchi prima, tremi di più)', '□ = affondo all’ultimo · R1 = allunga · L2 + levetta per mirare'), W / 2, H - 120, 20, { color: '#fff', align: 'center', baseline: 'middle', weight: 'bold', shadow: true, font: SANS });
       g.globalAlpha = 1;
       drawAimFeel(g, a.feel, W / 2, H - 154, input.touchUI, SANS);
     } else {
@@ -1539,21 +1592,26 @@ export class FinalScene implements Scene {
 
   /** Distanza dal bersaglio: gialla = solo allungandosi, verde = con la lancia normale. */
   private drawDistance(g: CanvasRenderingContext2D): void {
+    const a = this.aim;
+    if (!a) return;
     const x0 = W / 2 - 160;
     const y0 = 96;
     const w = 320;
-    const left = Math.max(0, FINAL_PATH.targetD - this.d);
-    const px = (m: number) => x0 + w * (1 - Math.min(REACH_WINDOW, m) / REACH_WINDOW);
-    const zone = AIM_WINDOW * diff().zone;
+    // quanto manca al contatto della punta; oro = l'ultimo attimo, quello dell'affondo
+    const span = Math.max(1, this.contatto(a) - a.startD);
+    const left = Math.max(0, this.contatto(a) - this.d);
+    const px = (m: number) => x0 + w * (1 - Math.min(span, m) / span);
+    const zona = Affondo.finestra(a.reach ? 0.85 : 1) * Math.max(1, this.v) * this.lastTs;
+    const dentro = left <= zona;
     g.save();
     g.fillStyle = 'rgba(10,9,8,0.75)';
     g.beginPath();
     g.roundRect(x0 - 6, y0 - 6, w + 12, 24, 8);
     g.fill();
-    g.fillStyle = 'rgba(242,196,12,0.7)';
-    g.fillRect(x0, y0, px(zone) - x0, 12);
-    g.fillStyle = left <= zone ? '#4caf50' : 'rgba(76,175,80,0.55)';
-    g.fillRect(px(zone), y0, x0 + w - px(zone), 12);
+    g.fillStyle = 'rgba(255,255,255,0.18)';
+    g.fillRect(x0, y0, w, 12);
+    g.fillStyle = dentro ? COL.gold : 'rgba(226,184,74,0.5)';
+    g.fillRect(px(zona), y0, x0 + w - px(zona), 12);
     const mx = px(left);
     g.fillStyle = '#fff';
     g.fillRect(mx - 1.5, y0 - 2, 3, 16);
@@ -1563,8 +1621,8 @@ export class FinalScene implements Scene {
     g.lineTo(mx + 6, y0 + 22);
     g.fill();
     g.restore();
-    const label = left <= zone ? 'ORA!' : 'ALLUNGO (E)';
-    text(g, label, x0 + w + 14, y0 + 11, 14, { color: left <= zone ? '#7dff8a' : '#ffd27a', weight: 'bold', font: SANS, shadow: true });
+    const label = dentro ? 'AFFONDO!' : a.reach ? 'ALLUNGATO' : `${left.toFixed(1)} m`;
+    text(g, label, x0 + w + 14, y0 + 11, 14, { color: dentro ? COL.gold : a.reach ? '#ffd27a' : '#fff', weight: 'bold', font: SANS, shadow: true });
   }
 
   /** Conto alla rovescia, stato delle gabbie e nervosismo. */
