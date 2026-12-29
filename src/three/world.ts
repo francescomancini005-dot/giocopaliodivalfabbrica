@@ -318,7 +318,7 @@ export class World {
   private buildGround(): void {
     // prato: texture PBR (le UV del piano vanno da 0 a 1 su 1600 m → ripetizione ogni 4 m)
     // prato attorno alla pista: solo la parte in piano (oltre comincia il terreno vero della valle, con il fiume)
-    const grass = new THREE.Mesh(new THREE.CircleGeometry(118, 64).scale(1.45, 1, 1), pbr('grass', 115, { color: 0xb8d49a }));
+    const grass = new THREE.Mesh(new THREE.CircleGeometry(66, 64).scale(1.6, 1, 1), pbr('grass', 115, { color: 0xa8c48a }));
     grass.rotation.x = -Math.PI / 2;
     grass.position.y = -0.03;
     grass.receiveShadow = true;

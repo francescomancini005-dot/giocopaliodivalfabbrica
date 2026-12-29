@@ -7,7 +7,7 @@
 // quelle vere, allargate quanto serve perché tutto stia fuori dalla pista del gioco (che è più grande di quella vera).
 // Tutto è unito per materiale: poche chiamate di disegno anche sul telefono.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { seeded } from '../ui';
 import { MOBILE } from './graphics';
 
@@ -25,17 +25,24 @@ function wave(x: number, z: number): number {
   );
 }
 
-/** Il castello (centro storico) di Valfabbrica: a est del campo, circa 300 m. */
-export const VILLAGE = { x: 300, z: -25 };
+/**
+ * Dalle misure vere (E = metri a est, N = metri a nord del centro del Campo dei Giochi, prese dal satellite) alle
+ * coordinate del gioco. Vicino al campo le distanze si allungano quanto serve a stare fuori dalla pista del gioco (più
+ * grande di quella vera: ~45 m in più verso est-ovest, ~20 verso nord-sud); lontano restano quelle vere.
+ */
+export function reale(E: number, N: number): [number, number] {
+  return [E + 50 * Math.tanh(E / 45), -(N + 24 * Math.tanh(N / 30))];
+}
+const R = (pts: [number, number][]) => pts.map(([e, n]) => reale(e, n));
 
-/** Il Chiascio: scorre da sud-ovest a nord-est, a ovest del campo. */
-const FIUME: [number, number][] = [
-  [-420, 320], [-300, 160], [-215, 40], [-165, -60], [-120, -170], [-60, -290], [10, -420], [60, -560],
-];
-/** La statale 318 in rilevato, più a ovest, quasi parallela al fiume. */
-const STATALE: [number, number][] = [
-  [-760, 420], [-560, 180], [-430, 20], [-330, -130], [-235, -300], [-150, -470], [-80, -650],
-];
+/** Il centro storico di Valfabbrica, sul colle a nord-est del campo (circa 210 m a est e 120 a nord). */
+const [VX, VZ] = reale(210, 120);
+export const VILLAGE = { x: VX, z: VZ };
+
+/** Il Chiascio: scorre quasi da sud a nord, a ovest dello stadio (con la briglia vicino al ponte). */
+const FIUME: [number, number][] = R([[-130, -450], [-140, -250], [-152, -100], [-160, 0], [-185, 120], [-200, 200], [-230, 320], [-265, 480], [-300, 650]]);
+/** La statale 318: dritta da sud a nord, a ovest del fiume, su viadotto e rilevato (due carreggiate). */
+const STATALE: [number, number][] = R([[-288, -800], [-292, -400], [-296, -100], [-300, 0], [-304, 300], [-308, 800]]);
 
 /** Distanza di (x, z) da una spezzata, con la coordinata lungo la spezzata. */
 function lungo(pts: [number, number][], x: number, z: number): { d: number; s: number } {
@@ -65,15 +72,17 @@ function lungo(pts: [number, number][], x: number, z: number): { d: number; s: n
  * un po' incassato.
  */
 export function terrainHeight(x: number, z: number): number {
-  const campo = Math.hypot(x / 1.45, z);
-  const piano = smooth(110, 170, campo); // attorno al campo resta tutto in piano
-  const est = smooth(150, 720, x + Math.sin(z * 0.006) * 60) * (78 + wave(x, z) * 22);
-  const ovest = smooth(-560, -1000, x - z * 0.25) * (95 + wave(x, z) * 35);
+  const campo = Math.hypot(x / 1.75, z) ; // 1 = bordo della zona del gioco (pista e tribune)
+  const piano = smooth(75, 140, campo); // attorno al campo resta tutto in piano
+  // il colle del paese, a nord-est: sale ripido dagli impianti sportivi (pendio a bosco) fino al pianoro delle case
+  const colle = smooth(70, 190, x * 0.55 - z * 0.85) * (27 + wave(x * 0.7, z) * 4);
+  const est = colle + smooth(420, 950, x + Math.sin(z * 0.006) * 60) * (62 + wave(x, z) * 20);
+  const ovest = smooth(-480, -950, x) * (95 + wave(x, z) * 35);
   const nordSud = smooth(520, 900, Math.abs(z)) * (50 + wave(x * 1.3, z) * 25);
-  const poggio = 7 * Math.exp(-(((x - VILLAGE.x) / 70) ** 2 + ((z - VILLAGE.z) / 55) ** 2));
+  const poggio = 5 * Math.exp(-(((x - VX) / 70) ** 2 + ((z - VZ) / 55) ** 2));
   const fiume = lungo(FIUME, x, z).d;
   const letto = -2.6 * (1 - smooth(5, 16, fiume));
-  return (est + ovest + nordSud + poggio) * piano + letto * smooth(80, 120, campo) - 0.25;
+  return (est + ovest + nordSud + poggio) * piano + letto * smooth(70, 100, campo) - 0.25;
 }
 
 // ------------------------------------------------------------------ texture disegnate (una volta, poi riusate)
@@ -301,7 +310,11 @@ function tetto(w: number, d: number, h: number): THREE.BufferGeometry {
 
 /** Chioma irregolare: una sfera con la superficie mossa, più scura sotto (ombra della chioma su sé stessa). */
 function chioma(detail: number, seme: number): THREE.BufferGeometry {
-  const g = new THREE.IcosahedronGeometry(1, detail);
+  // vertici condivisi: la chioma si illumina morbida, non a faccette
+  const ico = new THREE.IcosahedronGeometry(1, detail);
+  ico.deleteAttribute('normal');
+  ico.deleteAttribute('uv');
+  const g = mergeVertices(ico);
   const p = g.getAttribute('position') as THREE.BufferAttribute;
   const v = new THREE.Vector3();
   const col = new Float32Array(p.count * 3);
@@ -326,13 +339,12 @@ function quercia(): THREE.BufferGeometry {
     chioma(1, 4).scale(0.65, 0.6, 0.65).translate(-0.55, 0.8, -0.35),
     chioma(1, 6).scale(0.55, 0.5, 0.55).translate(0.1, 1.55, 0.1),
   ];
-  const g = mergeGeometries(parti.map((x) => x.toNonIndexed()));
-  return g;
+  return mergeGeometries(parti);
 }
 
 /** Pioppo (lungo il fiume): alto e stretto. */
 function pioppo(): THREE.BufferGeometry {
-  return mergeGeometries([chioma(2, 3).scale(0.5, 0.75, 0.5).translate(0, 1.05, 0).toNonIndexed(), chioma(1, 5).scale(0.36, 0.4, 0.36).translate(0.12, 1.65, 0).toNonIndexed()]);
+  return mergeGeometries([chioma(2, 3).scale(0.5, 0.75, 0.5).translate(0, 1.05, 0), chioma(1, 5).scale(0.36, 0.4, 0.36).translate(0.12, 1.65, 0)]);
 }
 
 /** Cipresso: cono mosso, più largo in basso. */
@@ -352,7 +364,7 @@ function cipresso(): THREE.BufferGeometry {
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.computeVertexNormals();
-  return g.toNonIndexed();
+  return g;
 }
 
 /**
@@ -424,7 +436,7 @@ function nastro(pts: [number, number][], larghezza: number, alza: number, passo 
 }
 
 /** La pista del gioco (staccionata esterna) occupa questo ovale: niente case né alberi qui dentro. */
-const dentroPista = (x: number, z: number) => Math.hypot(x / 1.45, z) < 100;
+const dentroPista = (x: number, z: number) => (x / 98) ** 2 + (z / 56) ** 2 < 1; // pista, tribune e fari del gioco
 
 // ------------------------------------------------------------------ costruzione
 
@@ -457,15 +469,15 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
     const cell = Math.abs((Math.floor(u / 55) * 73856093) ^ (Math.floor(v2 / 28) * 19349663)) % campi.length;
     col.copy(campi[cell]);
     // collina a est: ulivi sopra il paese, boschi più in alto; boschi anche sulle colline a ovest
-    col.lerp(uliveto, smooth(25, 45, y) * 0.7 * smooth(150, 260, x));
+    col.lerp(uliveto, smooth(22, 40, y) * 0.6 * smooth(300, 420, x));
     col.lerp(bosco, smooth(55, 90, y) * 0.85);
     // il paese: terra più grigia sotto le case
-    const dv = Math.hypot((x - 340) / 260, (z + 10) / 300);
+    const dv = Math.hypot((x - VX - 60) / 260, (z - VZ + 60) / 260);
     col.lerp(paese, (1 - smooth(0.55, 1, dv)) * 0.55 * smooth(150, 200, x));
     // erba fitta lungo il fiume
     col.lerp(riva, 1 - smooth(8, 30, lungo(FIUME, x, z).d));
     // vicino al campo: prato come quello attorno alla pista (il passaggio non si vede)
-    col.lerp(new THREE.Color(0x86a457), 1 - smooth(150, 230, Math.hypot(x / 1.45, z)));
+    col.lerp(new THREE.Color(0x86a457), 1 - smooth(70, 130, Math.hypot(x / 1.75, z)));
     col.multiplyScalar(0.93 + ((i * 2654435761) % 100) / 1400);
     col.toArray(colors, i * 3);
   }
@@ -478,7 +490,7 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
 
   // ---------------------------------------------------------------- il Chiascio
   const acqua = new THREE.MeshStandardMaterial({ color: 0x51604a, roughness: 0.12, metalness: 0.1, envMapIntensity: 0.9 });
-  const fiume = new THREE.Mesh(nastro(FIUME, 13, -1.5, 6), acqua);
+  const fiume = new THREE.Mesh(nastro(FIUME, 13, 0.35, 6), acqua); // l'acqua sta appena sopra il letto incassato
   fiume.name = 'fiume-chiascio';
   scene.add(fiume);
 
@@ -488,17 +500,21 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
   const strada = new THREE.MeshLambertMaterial({ map: asf });
   const rilevato = new THREE.Mesh(nastro(STATALE, 26, 2.2, 12), new THREE.MeshLambertMaterial({ color: 0x6f8a46 }));
   scene.add(rilevato);
-  scene.add(new THREE.Mesh(nastro(STATALE, 17, 4.2, 12), strada));
-  const linea = new THREE.Mesh(nastro(STATALE, 0.25, 4.25, 12), new THREE.MeshBasicMaterial({ color: 0xdedede }));
-  scene.add(linea);
+  const off = (d: number) => STATALE.map(([x, z]) => [x + d, z] as [number, number]);
+  scene.add(new THREE.Mesh(mergeGeometries([nastro(off(-6.5), 10, 4.2, 12), nastro(off(6.5), 10, 4.2, 12)]), strada));
+  scene.add(new THREE.Mesh(nastro(STATALE, 2.6, 4.5, 12), new THREE.MeshLambertMaterial({ color: 0x9a9a92 }))); // spartitraffico
+  const linee = mergeGeometries([-11.3, -1.7, 1.7, 11.3].map((d) => nastro(off(d), 0.22, 4.27, 12)));
+  scene.add(new THREE.Mesh(linee, new THREE.MeshBasicMaterial({ color: 0xdedede })));
 
   // ---------------------------------------------------------------- strade del paese (via Roma, via San Benedetto, via Osteria…)
-  const VIA_ROMA: [number, number][] = [[330, -420], [325, -260], [318, -140], [340, -60], [345, 40], [380, 140], [450, 250], [520, 360]];
-  const VIA_SAN_BENEDETTO: [number, number][] = [[-30, -160], [60, -125], [150, -95], [230, -70], [300, -60]];
-  const VIA_OSTERIA: [number, number][] = [[345, 40], [300, 120], [240, 190], [190, 290]];
-  const VIA_COLLE: [number, number][] = [[340, -60], [420, -80], [500, -130], [590, -150], [690, -210]];
-  const VIA_OLIVI: [number, number][] = [[380, 140], [470, 110], [560, 60], [660, 40]];
-  const vie = [VIA_ROMA, VIA_SAN_BENEDETTO, VIA_OSTERIA, VIA_COLLE, VIA_OLIVI];
+  // strade misurate sul satellite (E, N in metri dal campo)
+  const VIA_ROMA = R([[290, 560], [292, 300], [295, 150], [300, 40], [320, -60], [370, -160], [430, -260], [470, -420]]);
+  const VIA_SAN_BENEDETTO = R([[-150, 175], [-40, 155], [60, 140], [150, 130], [230, 125], [295, 140]]);
+  const VIA_OSTERIA = R([[120, 95], [150, 30], [200, -40], [260, -90], [330, -70]]);
+  const VIA_COLLE = R([[295, 300], [380, 330], [480, 380], [600, 430]]);
+  const VIA_OLIVI = R([[300, 40], [400, 60], [520, 40], [650, 20]]);
+  const VIA_SANTA_MARIA = R([[150, 130], [170, 230], [180, 300], [230, 400]]);
+  const vie = [VIA_ROMA, VIA_SAN_BENEDETTO, VIA_OSTERIA, VIA_COLLE, VIA_OLIVI, VIA_SANTA_MARIA];
   scene.add(new THREE.Mesh(mergeGeometries(vie.map((v) => nastro(v, 7, 0.18))), strada));
 
   // ---------------------------------------------------------------- le case
@@ -533,7 +549,7 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
 
   // il castello: dentro le mura case di pietra alte e strette, a schiera lungo tre vicoli
   const C = VILLAGE;
-  const angCast = 0.25;
+  const angCast = -0.35; // il centro storico è allungato da sud-ovest a nord-est
   for (let v = -1; v <= 1; v++) {
     for (let k = -4; k <= 4; k++) {
       for (const lato of [-1, 1]) {
@@ -541,7 +557,7 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
         const uz = v * 30 + lato * 8;
         const x = C.x + ux * Math.cos(angCast) - uz * Math.sin(angCast);
         const z = C.z + ux * Math.sin(angCast) + uz * Math.cos(angCast);
-        if (((x - C.x) / 62) ** 2 + ((z - C.z) / 46) ** 2 > 1) continue;
+        if (((x - C.x) / 70) ** 2 + ((z - C.z) / 52) ** 2 > 1) continue;
         casa(x, z, angCast, 9 + r() * 3, 9 + r() * 2, 3 + Math.floor(r() * 2), r() < 0.7 ? 'pietra' : 'mattoni');
       }
     }
@@ -568,10 +584,11 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
     }
   }
   // case sparse e villette sul pendio, sempre più rade salendo
-  for (let i = 0; i < (MOBILE ? 140 : 240); i++) {
-    const x = 190 + Math.pow(r(), 1.4) * 520;
-    const z = -380 + r() * 700;
-    if (r() > 1 - smooth(150, 700, x) * 0.7) continue;
+  for (let i = 0; i < (MOBILE ? 160 : 280); i++) {
+    // il paese nuovo: a nord (attorno a Santa Maria Assunta) e a est del centro storico, sul pianoro e oltre
+    const [x, z] = reale(100 + Math.pow(r(), 1.2) * 520, -150 + r() * 650);
+    if (ground(x, z) < 18 && x < 380) continue; // non sul pendio a bosco sotto il paese
+    if (r() > 1 - smooth(300, 800, x) * 0.6) continue;
     const q = r();
     casa(x, z, (r() - 0.5) * 0.6 + Math.round(r()) * (Math.PI / 2), 9 + r() * 4, 8 + r() * 3, 2 + Math.floor(r() * 2), q < 0.75 ? 'intonaco' : q < 0.92 ? 'mattoni' : 'pietra');
   }
@@ -623,7 +640,8 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
     mura.push(corpo(1.5, 1.8, 1.5).translate(tx + dx, ty + 27.9, tz + dz));
   }
   // San Sebastiano, dentro le mura, e Santa Maria Assunta col campanile, a nord lungo via Roma
-  const chiese: [number, number, number][] = [[C.x - 20, C.z + 12, angCast], [330, -170, 0.05]];
+  const [smx, smz] = reale(175, 275); // Santa Maria Assunta, a nord del centro storico
+  const chiese: [number, number, number][] = [[C.x - 20, C.z + 12, angCast], [smx, smz, 0.1]];
   for (const [cx, cz, a] of chiese) {
     const cy = ground(cx, cz);
     mura.push(corpo(12, 11, 24).rotateY(-a).translate(cx, cy + 4.5, cz));
@@ -635,9 +653,54 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
   muraMesh.receiveShadow = true;
   scene.add(muraMesh);
 
-  // ---------------------------------------------------------------- a nord del campo: stadio, scuola, palazzetto, tennis, bocce
+  // ---------------------------------------------------------------- impianti sportivi attorno al Campo dei Giochi (dal satellite)
+  const posa = (o: THREE.Object3D, E: number, N: number, rot: number, alza = 0) => {
+    const [x, z] = reale(E, N);
+    o.position.set(x, ground(x, z) + alza, z);
+    o.rotation.y = rot;
+    scene.add(o);
+    return o;
+  };
+  const bianco = new THREE.MeshLambertMaterial({ color: 0xeeede8 });
+  const verdeScuro = new THREE.MeshLambertMaterial({ color: 0x2f5b50 });
+  const piano = (w: number, d: number, mat: THREE.Material) => {
+    const m2 = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), mat);
+    m2.receiveShadow = true;
+    return m2;
+  };
+  // la tensostruttura bianca (palestra coperta) subito a nord del campo, con lo zoccolo verde
+  const tenso = new THREE.Group();
+  const volta = new THREE.Mesh(new THREE.CylinderGeometry(14, 14, 34, 24, 1, false, -Math.PI / 2, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2), bianco);
+  volta.scale.set(1, 0.62, 1);
+  volta.position.y = 2.2;
+  tenso.add(volta);
+  const zoccolo = new THREE.Mesh(corpo(28.4, 2.2, 34.4), verdeScuro);
+  zoccolo.position.y = 1.1;
+  tenso.add(zoccolo);
+  posa(tenso, -15, 45, 0.12);
+  // bocciodromo coperto (tetto arancio), campo da tennis in terra rossa, calcetto in erba, spiazzo di sabbia
+  const bocc = new THREE.Group();
+  const boccMuro = new THREE.Mesh(corpo(14, 4.5, 26).translate(0, 2.25, 0), new THREE.MeshLambertMaterial({ map: facciata('intonaco', 21, false), color: 0xe6dccb }));
+  bocc.add(boccMuro);
+  const boccTetto = new THREE.Mesh(tetto(14, 26, 1.6).translate(0, 4.5, 0), new THREE.MeshLambertMaterial({ map: coppi(), color: 0xf0b090 }));
+  bocc.add(boccTetto);
+  posa(bocc, 6, 50, 0.12);
+  posa(piano(17, 34, new THREE.MeshLambertMaterial({ color: 0xb04a35 })), 24, 57, 0.12, 0.08);
+  posa(piano(22, 38, new THREE.MeshLambertMaterial({ color: 0x5f8d43 })), 44, 64, 0.12, 0.08);
+  posa(piano(26, 30, new THREE.MeshLambertMaterial({ color: 0xc9b48a })), 66, 77, 0.12, 0.06);
+  // campo d'allenamento in erba a est, recintato
+  posa(piano(48, 30, new THREE.MeshLambertMaterial({ map: campoCalcio(), color: 0xd8e8c8 })), 68, 12, 0.12, 0.07);
+  // spogliatoi e casette dai tetti rossi all'ingresso, a ovest del campo
+  for (const [E, N, w, d] of [[-55, 20, 16, 8], [-62, 8, 10, 7], [100, 10, 7, 6]] as const) {
+    const g2 = new THREE.Group();
+    g2.add(new THREE.Mesh(corpo(w, 3.2, d).translate(0, 1.6, 0), new THREE.MeshLambertMaterial({ map: facciata('intonaco', 5), color: 0xeadbc2 })));
+    g2.add(new THREE.Mesh(tetto(d, w, 1.3).rotateY(Math.PI / 2).translate(0, 3.2, 0), new THREE.MeshLambertMaterial({ map: coppi(), color: 0xf2b39a })));
+    posa(g2, E, N, 0.12);
+  }
+
+  // lo stadio Giuliano Fatabbi, a nord-ovest: campo in erba nord-sud, tribuna coperta gialla a ovest, gradoni a est
   const stadio = new THREE.Group();
-  const prato = new THREE.Mesh(new THREE.PlaneGeometry(100, 64).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ map: campoCalcio() }));
+  const prato = piano(100, 64, new THREE.MeshLambertMaterial({ map: campoCalcio() }));
   prato.position.y = 0.06;
   stadio.add(prato);
   const tubo = new THREE.MeshLambertMaterial({ color: 0x9a9a9a });
@@ -646,34 +709,36 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
     palo.position.set(px, 10, pz);
     stadio.add(palo);
   }
-  const gradinata = new THREE.Mesh(corpo(60, 3, 7), new THREE.MeshLambertMaterial({ color: 0xbdb6a6 }));
-  gradinata.position.set(0, 1.5, 38);
-  stadio.add(gradinata);
-  stadio.position.set(-40, ground(-40, -175), -175);
-  stadio.rotation.y = -0.35;
-  scene.add(stadio);
-  // il palazzetto (tetto bianco), i campi da tennis rossi e il bocciodromo, a nord-est
-  const bianco = new THREE.MeshLambertMaterial({ color: 0xe8e6df });
-  const palazzetto = new THREE.Mesh(corpo(30, 9, 42), new THREE.MeshLambertMaterial({ map: facciata('intonaco', 3), color: 0xd9d6cc }));
-  palazzetto.position.set(92, ground(92, -88) + 4.5, -88);
-  palazzetto.rotation.y = -0.35;
-  scene.add(palazzetto);
-  const copertura = new THREE.Mesh(new THREE.CylinderGeometry(22, 22, 42, 20, 1, false, -0.75, 1.5).rotateZ(Math.PI / 2).rotateY(Math.PI / 2), bianco);
-  copertura.scale.set(0.72, 0.28, 1);
-  copertura.position.set(92, palazzetto.position.y + 2, -88);
-  copertura.rotation.y = -0.35;
-  scene.add(copertura);
-  const terraRossa = new THREE.MeshLambertMaterial({ color: 0xb4553a });
-  for (let k = 0; k < 2; k++) {
-    const t = new THREE.Mesh(new THREE.PlaneGeometry(18, 36).rotateX(-Math.PI / 2), terraRossa);
-    t.position.set(128 + k * 20, ground(128, -110) + 0.07, -110 + k * 7);
-    t.rotation.y = -0.35;
-    scene.add(t);
+  // tribuna coperta: corpo giallo con la pensilina
+  const tribuna = new THREE.Mesh(corpo(70, 7, 9).translate(0, 3.5, 0), new THREE.MeshLambertMaterial({ map: facciata('intonaco', 13), color: 0xe7c25a }));
+  tribuna.position.set(0, 0, 41);
+  stadio.add(tribuna);
+  const pensilina = new THREE.Mesh(corpo(72, 0.4, 12), new THREE.MeshLambertMaterial({ color: 0xd9d6cc }));
+  pensilina.position.set(0, 8, 39);
+  stadio.add(pensilina);
+  const gradoni = new THREE.Mesh(corpo(80, 3, 6).translate(0, 1.5, 0), new THREE.MeshLambertMaterial({ color: 0xbdb6a6 }));
+  gradoni.position.set(0, 0, -36);
+  stadio.add(gradoni);
+  // il campo ha il lato lungo da nord a sud: la tribuna (lato +z del gruppo) guarda a ovest
+  posa(stadio, -105, 100, Math.PI / 2 + 0.08);
+  // parcheggio sterrato tra lo stadio e il fiume
+  posa(piano(30, 110, new THREE.MeshLambertMaterial({ color: 0xcdc3ad })), -150, 95, 0.08, 0.05);
+
+  // la scuola San Benedetto sul pendio a nord, e i capannoni dai tetti rossi a nord-ovest
+  const scuola = new THREE.Group();
+  scuola.add(new THREE.Mesh(corpo(46, 10, 16).translate(0, 5, 0), new THREE.MeshLambertMaterial({ map: facciata('intonaco', 8), color: 0xf0e4cc })));
+  scuola.add(new THREE.Mesh(tetto(16, 46, 3).rotateY(Math.PI / 2).translate(0, 10, 0), new THREE.MeshLambertMaterial({ map: coppi(), color: 0xf0b49a })));
+  scuola.add(new THREE.Mesh(corpo(18, 7, 22).translate(-16, 3.5, -16), new THREE.MeshLambertMaterial({ map: facciata('intonaco', 9), color: 0xc9c4ba })));
+  posa(scuola, -25, 150, 0.3);
+  for (const [E, N] of [[-100, 215], [-70, 230], [-40, 245]] as const) {
+    const cap = new THREE.Group();
+    cap.add(new THREE.Mesh(corpo(18, 6, 30).translate(0, 3, 0), new THREE.MeshLambertMaterial({ color: 0xd8d0c0 })));
+    const vt = new THREE.Mesh(new THREE.CylinderGeometry(9, 9, 30, 16, 1, false, -Math.PI / 2, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xb0563c }));
+    vt.scale.set(1, 0.3, 1);
+    vt.position.y = 6;
+    cap.add(vt);
+    posa(cap, E, N, 0.05);
   }
-  const scuola = new THREE.Mesh(corpo(48, 9, 16), new THREE.MeshLambertMaterial({ map: facciata('intonaco', 8), color: 0xe9d8b8 }));
-  scuola.position.set(45, ground(45, -215) + 4.5, -215);
-  scuola.rotation.y = -0.35;
-  scene.add(scuola);
 
   // ---------------------------------------------------------------- alberi (con il vento)
   type Albero = [number, number, number, number, number]; // x, y, z, larghezza, altezza
@@ -747,16 +812,38 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
       tronchi.push([x, y, z, 1.2, s * 0.6]);
     }
   }
+  // i boschi veri attorno al campo (dal satellite): la fascia fitta a sud e a sud-ovest verso il fiume, quella a ovest
+  // tra campo e Chiascio, il pendio a bosco sotto il paese e la fila lungo il sentiero a est
+  const fasce: [number, number, number, number, number][] = [
+    // E0, E1, N0, N1, quanti
+    [-170, 70, -150, -55, 260],
+    [-160, -70, -60, 40, 120],
+    [20, 220, 80, 120, 180],
+    [-60, 30, 60, 125, 60],
+    [85, 150, -70, 60, 90],
+    [150, 260, -160, -40, 90],
+  ];
+  for (const [e0, e1, n0, n1, n] of fasce) {
+    for (let k = 0; k < (MOBILE ? n * 0.6 : n); k++) {
+      const [x, z] = reale(e0 + r() * (e1 - e0), n0 + r() * (n1 - n0));
+      if (dentroPista(x, z) || !libero(x, z, 3.5) || lungo(FIUME, x, z).d < 9) continue;
+      const s2 = 4 + r() * 3.5;
+      const y = ground(x, z);
+      querce.push([x, y + s2 * 0.15, z, s2, s2 * (0.85 + r() * 0.3)]);
+      tronchi.push([x, y, z, 1.3, s2 * 0.6]);
+    }
+  }
   metti(quercia(), 0x55753c, querce, 0.45, 0.006);
   // cipressi: in fila lungo via Roma verso nord, attorno alle chiese e sparsi
   const cipressi: Albero[] = [];
-  for (let i = 0; i < 26; i++) {
-    const t = i / 25;
-    const x = 300 - t * 20 + (i % 2 ? 9 : -9);
-    const z = -230 - t * 160;
+  for (let i = 0; i < 12; i++) {
+    // qualche cipresso attorno a Santa Maria Assunta
+    const x = smx + (r() - 0.5) * 50;
+    const z = smz + (r() - 0.5) * 50;
+    if (!libero(x, z, 2)) continue;
     cipressi.push([x, ground(x, z) - 0.4, z, 1.3 + r() * 0.3, 10 + r() * 5]);
   }
-  for (let i = 0; i < 70; i++) {
+  for (let i = 0; i < 30; i++) {
     const x = -600 + r() * 1400;
     const z = -700 + r() * 1400;
     if (dentroPista(x, z) || !libero(x, z, 2)) continue;
@@ -766,8 +853,8 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
   // ulivi: filari sul pendio sopra e attorno al paese
   const ulivi: Albero[] = [];
   for (let g = 0; g < (MOBILE ? 14 : 26); g++) {
-    const cx = 230 + r() * 520;
-    const cz = -500 + r() * 950;
+    const [cx, cz] = reale(120 + r() * 520, -350 + r() * 750);
+    if (ground(cx, cz) < 6) continue;
     const a = r() * 0.6;
     for (let row = 0; row < 6; row++) {
       for (let k = 0; k < 9; k++) {
@@ -781,7 +868,7 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
       }
     }
   }
-  metti(chioma(1, 8).toNonIndexed(), 0x8e9a6c, ulivi, 0.3, 0.02);
+  metti(chioma(2, 8), 0x8e9a6c, ulivi, 0.3, 0.02);
   // boschi sulle colline lontane: tante chiome scure, senza tronco
   const bosco2: Albero[] = [];
   for (let i = 0; i < (MOBILE ? 500 : 1100); i++) {
@@ -792,7 +879,7 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
     const s = 4 + r() * 4;
     bosco2.push([x, y + s * 0.2, z, s, s * 0.9]);
   }
-  metti(chioma(1, 11).toNonIndexed(), 0x3f5a2c, bosco2, 0.4, 0.004);
+  metti(chioma(1, 11), 0x3f5a2c, bosco2, 0.4, 0.004);
   const tronco = new THREE.CylinderGeometry(0.22, 0.34, 1, 5);
   tronco.translate(0, 0.5, 0);
   const tm = new THREE.InstancedMesh(tronco, new THREE.MeshLambertMaterial({ color: 0x4b3826 }), tronchi.length);
