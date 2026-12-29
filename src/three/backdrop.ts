@@ -31,7 +31,9 @@ function wave(x: number, z: number): number {
  * grande di quella vera: ~45 m in più verso est-ovest, ~20 verso nord-sud); lontano restano quelle vere.
  */
 export function reale(E: number, N: number): [number, number] {
-  return [E + 50 * Math.tanh(E / 45), -(N + 24 * Math.tanh(N / 30))];
+  // la pista del gioco ha il settore ospiti (+z) verso nord e la curva aperta (+x) verso ovest, cioè verso il bosco e il
+  // Chiascio: est = -x, nord = +z
+  return [-(E + 50 * Math.tanh(E / 45)), N + 24 * Math.tanh(N / 30)];
 }
 const R = (pts: [number, number][]) => pts.map(([e, n]) => reale(e, n));
 
@@ -75,9 +77,9 @@ export function terrainHeight(x: number, z: number): number {
   const campo = Math.hypot(x / 1.75, z) ; // 1 = bordo della zona del gioco (pista e tribune)
   const piano = smooth(75, 140, campo); // attorno al campo resta tutto in piano
   // il colle del paese, a nord-est: sale ripido dagli impianti sportivi (pendio a bosco) fino al pianoro delle case
-  const colle = smooth(70, 190, x * 0.55 - z * 0.85) * (27 + wave(x * 0.7, z) * 4);
-  const est = colle + smooth(420, 950, x + Math.sin(z * 0.006) * 60) * (62 + wave(x, z) * 20);
-  const ovest = smooth(-480, -950, x) * (95 + wave(x, z) * 35);
+  const colle = smooth(70, 190, -x * 0.55 + z * 0.85) * (27 + wave(x * 0.7, z) * 4);
+  const est = colle + smooth(420, 950, -x + Math.sin(z * 0.006) * 60) * (62 + wave(x, z) * 20);
+  const ovest = smooth(480, 950, x) * (95 + wave(x, z) * 35);
   const nordSud = smooth(520, 900, Math.abs(z)) * (50 + wave(x * 1.3, z) * 25);
   const poggio = 5 * Math.exp(-(((x - VX) / 70) ** 2 + ((z - VZ) / 55) ** 2));
   const fiume = lungo(FIUME, x, z).d;
@@ -449,7 +451,7 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
   const seg = MOBILE ? 140 : 200;
   const terrain = new THREE.PlaneGeometry(size, size, seg, seg);
   terrain.rotateX(-Math.PI / 2);
-  terrain.translate(150, 0, 0); // più spazio a est, dove sale il paese
+  terrain.translate(-150, 0, 0); // più spazio a est (-x), dove sale il paese
   const pos = terrain.getAttribute('position') as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
   const campi = [0x6e8f45, 0x7f9b4c, 0x8a9a52, 0xb9a463, 0xc8b273, 0x5f7f3c, 0x9aa35a, 0xa39060].map((c) => new THREE.Color(c));
@@ -469,10 +471,10 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
     const cell = Math.abs((Math.floor(u / 55) * 73856093) ^ (Math.floor(v2 / 28) * 19349663)) % campi.length;
     col.copy(campi[cell]);
     // collina a est: ulivi sopra il paese, boschi più in alto; boschi anche sulle colline a ovest
-    col.lerp(uliveto, smooth(22, 40, y) * 0.6 * smooth(300, 420, x));
+    col.lerp(uliveto, smooth(22, 40, y) * 0.6 * smooth(300, 420, -x));
     col.lerp(bosco, smooth(55, 90, y) * 0.85);
     // il paese: terra più grigia sotto le case
-    const dv = Math.hypot((x - VX - 60) / 260, (z - VZ + 60) / 260);
+    const dv = Math.hypot((x - VX + 60) / 260, (z - VZ - 60) / 260);
     col.lerp(paese, (1 - smooth(0.55, 1, dv)) * 0.55 * smooth(150, 200, x));
     // erba fitta lungo il fiume
     col.lerp(riva, 1 - smooth(8, 30, lungo(FIUME, x, z).d));
@@ -586,9 +588,10 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
   // case sparse e villette sul pendio, sempre più rade salendo
   for (let i = 0; i < (MOBILE ? 160 : 280); i++) {
     // il paese nuovo: a nord (attorno a Santa Maria Assunta) e a est del centro storico, sul pianoro e oltre
-    const [x, z] = reale(100 + Math.pow(r(), 1.2) * 520, -150 + r() * 650);
-    if (ground(x, z) < 18 && x < 380) continue; // non sul pendio a bosco sotto il paese
-    if (r() > 1 - smooth(300, 800, x) * 0.6) continue;
+    const E = 100 + Math.pow(r(), 1.2) * 520;
+    const [x, z] = reale(E, -150 + r() * 650);
+    if (ground(x, z) < 18 && E < 330) continue; // non sul pendio a bosco sotto il paese
+    if (r() > 1 - smooth(250, 750, E) * 0.6) continue;
     const q = r();
     casa(x, z, (r() - 0.5) * 0.6 + Math.round(r()) * (Math.PI / 2), 9 + r() * 4, 8 + r() * 3, 2 + Math.floor(r() * 2), q < 0.75 ? 'intonaco' : q < 0.92 ? 'mattoni' : 'pietra');
   }
@@ -720,7 +723,7 @@ export function buildBackdrop(scene: THREE.Scene, uTime: { value: number } = { v
   gradoni.position.set(0, 0, -36);
   stadio.add(gradoni);
   // il campo ha il lato lungo da nord a sud: la tribuna (lato +z del gruppo) guarda a ovest
-  posa(stadio, -105, 100, Math.PI / 2 + 0.08);
+  posa(stadio, -105, 100, -Math.PI / 2 + 0.08);
   // parcheggio sterrato tra lo stadio e il fiume
   posa(piano(30, 110, new THREE.MeshLambertMaterial({ color: 0xcdc3ad })), -150, 95, 0.08, 0.05);
 

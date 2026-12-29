@@ -13,6 +13,7 @@ import { Stall } from './stall';
 import { assets } from '../assets';
 import type { RioneId } from '../rules';
 import { Particelle, creaBandiere, creaFasci, type Bandiera } from './atmosfera';
+import { buildPaddock } from './paddock';
 import { creaSpettatori, type Spettatore } from './spettatori';
 import { impostaLuceCielo, pbr, type TimeOfDay } from './graphics';
 import {
@@ -722,21 +723,12 @@ export class World {
       this.primaFila = creaSpettatori(davanti, seeds, this.crowdUniforms.uTime, this.crowdUniforms.uCheer, true);
       this.scene.add(this.primaFila.group);
     }
-    // gente in piedi dietro la staccionata nella curva senza tribune (due file, con spazi)
+    // dietro la curva senza tribune (verso il bosco e il Chiascio) non c'è pubblico: c'è il paddock, con furgoni e camper
+    // dei cavalli, carabinieri, ambulanza, box del veterinario e transenne
+    const staff = buildPaddock(this.scene, S / 2, RAIL_OUT);
     if (figure) {
-      const inPiedi: Spettatore[] = [];
-      const cx = S / 2;
-      for (const fila of [0, 1]) {
-        const rr = RAIL_OUT + 0.9 + fila * 0.75;
-        for (let a = -Math.PI / 2 + 0.25; a < Math.PI / 2 - 0.25; a += 0.62 / rr) {
-          if (seeds() < 0.35 + fila * 0.2) continue;
-          const tinta = seeds() < 0.5 ? [P.primary, B.primary, '#161616', '#ffffff'][Math.floor(seeds() * 4)] : ['#e9e4d8', '#39424f', '#7b2f3a', '#54616b', '#20242c', '#a98d5f'][Math.floor(seeds() * 6)];
-          const x = cx + rr * Math.cos(a);
-          const z = rr * Math.sin(a);
-          inPiedi.push({ x, z, yaw: Math.atan2(-Math.cos(a), -Math.sin(a)), maglia: new THREE.Color(tinta) });
-        }
-      }
-      this.inPiedi = creaSpettatori(inPiedi, seeds, this.crowdUniforms.uTime, this.crowdUniforms.uCheer);
+      const divise = { carabiniere: '#16213d', sicurezza: '#ff8a1c', veterinario: '#f4f4f2' } as const;
+      this.inPiedi = creaSpettatori(staff.map((p) => ({ x: p.x, z: p.z, yaw: p.yaw, maglia: new THREE.Color(divise[p.ruolo]) })), seeds, this.crowdUniforms.uTime, { value: 0 });
       this.scene.add(this.inPiedi.group);
     }
     // bandiere dei rioni sventolate dal pubblico
