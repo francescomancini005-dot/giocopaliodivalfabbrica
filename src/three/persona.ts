@@ -264,6 +264,7 @@ export class PersonaVera {
   private readonly bandiera: THREE.Group | null = null;
   private daVicino: boolean | null = null;
   private tempo = Math.random() * 20;
+  private attesa = 0; // tempo non ancora mostrato (chi è lontano si aggiorna meno spesso)
   private readonly lato = Math.random() < 0.5 ? 1 : -1;
   private readonly guarda = 0.15 + Math.random() * 0.15; // quanto in fretta gira la testa
 
@@ -377,6 +378,10 @@ export class PersonaVera {
   /** In piedi, in attesa: respira, sposta il peso, gira la testa ogni tanto. Più i gesti chiesti. */
   anima(dt: number, gesti: Gesti = {}): void {
     this.tempo += dt;
+    // da lontano i piccoli movimenti non si notano: basta muovere le ossa venti volte al secondo
+    this.attesa += dt;
+    if (!this.daVicino && this.attesa < 0.05 && dt > 0) return;
+    this.attesa = 0;
     const t = this.tempo;
     const p: Posa & { anca: number } = posa({ vel: 0, fase: 0, frena: 0, attesa: 0, tempo: t, lato: this.lato }, this.scheletro.misure);
     // lo sguardo va piano da una parte all'altra, con qualche pausa
