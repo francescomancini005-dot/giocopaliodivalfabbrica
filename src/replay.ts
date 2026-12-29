@@ -7,6 +7,7 @@ export const EV_THRUST = 1;
 export const EV_CHEER = 2;
 export const EV_HIT = 4;
 export const EV_RIVAL_THRUST = 8;
+export const EV_RING = 16; // anello: preso, caduto o mancato (dettagli nel fotogramma)
 
 export interface BaseFrame {
   dt: number; // tempo di gioco trascorso in questo fotogramma
@@ -17,7 +18,7 @@ export class Recorder<F extends BaseFrame> {
   frames: F[] = [];
   on = false;
   push(f: F): void {
-    if (this.on && this.frames.length < 6000) this.frames.push(f);
+    if (this.on && this.frames.length < 20000) this.frames.push(f);
   }
   clear(): void {
     this.frames = [];
@@ -85,3 +86,36 @@ export class Playback<F extends BaseFrame> {
 }
 
 export const lerp = (a: number, b: number, f: number) => a + (b - a) * f;
+
+// ---------------------------------------------------------------- quando mostrare i replay
+
+const PREF_KEY = 'palio-valfabbrica-replay';
+export type ReplayPref = 'tutti' | 'migliori' | 'nessuno';
+export const REPLAY_PREFS: ReplayPref[] = ['tutti', 'migliori', 'nessuno'];
+let pref: ReplayPref | null = null;
+
+export function getReplayPref(): ReplayPref {
+  if (pref) return pref;
+  try {
+    const v = localStorage.getItem(PREF_KEY) as ReplayPref | null;
+    pref = v && REPLAY_PREFS.includes(v) ? v : 'tutti';
+  } catch {
+    pref = 'tutti';
+  }
+  return pref;
+}
+
+export function setReplayPref(v: ReplayPref): void {
+  pref = v;
+  try {
+    localStorage.setItem(PREF_KEY, v);
+  } catch {
+    /* non indispensabile */
+  }
+}
+
+/** Si mostra il replay? "migliori" = momenti speciali (tre anelli, Saracino da 40 in su, Scontro deciso o al fotofinish). */
+export function wantReplay(special: boolean): boolean {
+  const p = getReplayPref();
+  return p === 'tutti' || (p === 'migliori' && special);
+}
