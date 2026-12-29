@@ -9,6 +9,7 @@ import type { Game, Scene } from '../game';
 import { Stamina, accelOf, horseBars, horseOf, type HorseStats } from '../horses';
 import { EV_CHEER, EV_HIT, EV_RING, EV_THRUST, Playback, Recorder, lerp, wantReplay, type BaseFrame } from '../replay';
 import { drawReplayCard } from '../replayui';
+import { Affondo, PUNTA, assesta, drawAnelloTempo, drawScrittaAffondo, secondiAlContatto } from '../contatto';
 import { hint } from '../gamepad';
 import { drawTouchControls, input, isShotTap, readControls } from '../input';
 import { RIONI, type Rione } from '../rioni';
@@ -93,6 +94,10 @@ interface Aim {
   resultText: string;
   resultT: number;
   label: string;
+  /** Metri di corsa a cui la punta tocca il bersaglio (lì il tempo scade) e quelli a cui è iniziata la mira. */
+  contactD: number;
+  startD: number;
+  affondo: Affondo;
 }
 
 interface Frame extends BaseFrame {
@@ -413,7 +418,10 @@ export class RunScene implements Scene {
         // il mirino segue il ritmo del galoppo; W trattiene il respiro
         const c = readControls();
         a.feel.update(dt, c.spur, this.rider.stridePhase, this.rider.calmPhase);
-        const m0 = a.feel.mul * this.horse.calm * diff().wobble * (1 + 0.5 * this.stamina.tired);
+        a.affondo.update(dt);
+        this.lastTs = ts;
+        // negli ultimi metri il braccio si assesta; l'affondo al momento giusto lo irrigidisce
+        const m0 = a.feel.mul * this.horse.calm * diff().wobble * (1 + 0.5 * this.stamina.tired) * assesta(a.contactD - this.d) * a.affondo.tremolio;
         const oscX = a.amp * m0 * Math.sin(a.w1 * a.t + a.p1) + 0.5 * a.feel.env * Math.sin(a.t * 5.3);
         const oscY = a.amp * 0.72 * m0 * Math.sin(a.w2 * a.t + a.p2) + a.amp * 0.4 * a.feel.bob * (1 - 0.5 * a.feel.focus);
         // A/D spostano la lancia di lato (con la tastiera e i tasti ◀ ▶ del telefono)
@@ -439,14 +447,8 @@ export class RunScene implements Scene {
           a.tipX = a.cx + a.kx + oscX + wind;
           a.tipY = oscY;
         }
-        if (this.queuedShot > 0) {
-          this.queuedShot -= dt;
-          if (a.target.d - this.d <= a.zone) {
-            this.queuedShot = 0;
-            this.resolveShot(false);
-          }
-        }
-        if (!a.resolved && this.d >= a.target.d + 0.6) this.resolveShot(true);
+        // la punta arriva al bersaglio: il tempo è scaduto, il colpo si decide qui
+        if (!a.resolved && this.d >= a.contactD) this.resolveShot(false);
       } else {
         a.resultT += dt;
         if (a.resultT > 1.1) {
@@ -863,6 +865,9 @@ export class RunScene implements Scene {
       label: isRing
         ? `Anello da ${RING_SPECS[t.ring].diamCm} cm · ${RING_SPECS[t.ring].points} punti${['  · il più facile', '', '  · il più difficile'][t.ring]}`
         : 'Il Saracino · il bordo esterno vale 60',
+      contactD: t.d - PUNTA,
+      startD: this.d,
+      affondo: new Affondo(),
     };
     if (Math.abs(err) > 0.8) this.say(err > 0 ? 'Troppo largo!' : 'Troppo stretto!', '#ffb36b');
     this.phase = 'aim';
@@ -1286,7 +1291,17 @@ export class RunScene implements Scene {
     return this.replayWanted && !this.replayed;
   }
   private autoT = 0; // si continua da soli dopo qualche secondo
-  private queuedShot = 0; // colpo chiesto un attimo prima della zona verde: parte appena ci si entra
+  private lastTs = 1; // rallentatore dell'ultimo fotogramma di mira
+
+  /** Secondi veri che mancano al contatto della punta con il bersaglio. */
+  private mancano(a: Aim): number {
+    return secondiAlContatto(a.contactD - this.d, this.v, this.lastTs);
+  }
+
+  /** Siamo nell'ultimo attimo prima del contatto, quando l'affondo vale? */
+  private nellaFinestra(a: Aim): boolean {
+    return this.mancano(a) <= Affondo.finestra(ringFeel(a.target).zone);
+  }
 
   private say(t: string, color: string): void {
     if (this.msgs.some((m) => m.text === t && m.t < 0.8)) return;
@@ -1304,15 +1319,10 @@ export class RunScene implements Scene {
       return;
     }
     if (this.phase === 'aim' && this.aim && !this.aim.resolved && isShotTap(x, y)) {
+      // non si colpisce quando si vuole: il tasto è l'AFFONDO, che conta solo nell'ultimo attimo prima del contatto
       const a = this.aim;
-      // la lancia arriva al bersaglio solo da vicino
-      if (a.target.d - this.d > a.zone) {
-        // un attimo prima: il colpo viene tenuto e parte appena si entra nella zona verde
-        if (a.target.d - this.d - a.zone < 3.5) this.queuedShot = 0.6;
-        else this.say('Troppo lontano! Aspetta la zona verde', '#ffb36b');
-        return;
-      }
-      this.resolveShot(false);
+      const ok = a.affondo.premi(this.mancano(a), ringFeel(a.target).zone);
+      if (ok === 'AFFONDO!') this.game.sfx.beep(true);
     }
   }
 
@@ -1358,7 +1368,7 @@ export class RunScene implements Scene {
       g.globalAlpha = 1;
     });
     if (this.preStart && this.phase === 'run') this.drawIntro(g);
-    if (this.phase !== 'done') drawTouchControls(g, this.phase === 'aim' && !!this.aim && !this.aim.resolved, false, !!this.aim?.feel.calmNow);
+    if (this.phase !== 'done') drawTouchControls(g, this.phase === 'aim' && !!this.aim && !this.aim.resolved, false, !!this.aim && !this.aim.resolved && this.nellaFinestra(this.aim));
     // dopo una caduta si lascia vedere la scena per un paio di secondi prima del verdetto
     const wait = this.fallen && this.doneT < 5;
     if (this.phase === 'done' && this.result && !this.replayPending && !wait) {
@@ -1423,11 +1433,14 @@ export class RunScene implements Scene {
     if (!a.resolved) {
       const p = this.tipWorld(a).project(this.game.world.camera);
       const { x, y } = daTelecamera(p);
-      // verde nel momento di calma della falcata: è l'attimo giusto per colpire
-      const calm = a.feel.calmNow;
+      // l'anello del tempo si chiude fino al contatto; oro nell'attimo in cui l'affondo vale
+      const calm = this.nellaFinestra(a);
+      const resta = (a.contactD - this.d) / Math.max(0.1, a.contactD - a.startD);
+      drawAnelloTempo(g, x, y, 30, resta, calm, a.affondo);
+      drawScrittaAffondo(g, x, y, a.affondo);
       const rr = 8 + 6 * a.feel.env * (1 - 0.4 * a.feel.focus);
-      g.strokeStyle = calm ? '#6dff7a' : 'rgba(255,255,255,0.95)';
-      g.lineWidth = calm ? 3.5 : 2.5;
+      g.strokeStyle = 'rgba(255,255,255,0.95)';
+      g.lineWidth = 2.5;
       g.beginPath();
       g.arc(x, y, rr, 0, Math.PI * 2);
       g.moveTo(x - 18, y);
@@ -1450,7 +1463,7 @@ export class RunScene implements Scene {
         W - 92, 262, 70,
       );
       g.globalAlpha = 0.75 + 0.25 * Math.sin(a.t * 9);
-      text(g, input.touchUI ? 'Premi COLPISCI · ◀ ▶ spostano la lancia' : hint(a.mouse ? 'CLIC SINISTRO per colpire!' : 'SPAZIO o clic per colpire · A/D o tasto destro per mirare', a.mouse ? '□ per colpire!' : '□ per colpire · tieni L2 e muovi la levetta per mirare'), W / 2, H - 120, a.mouse ? 30 : 22, {
+      text(g, input.touchUI ? 'Al contatto si colpisce da solo · AFFONDO all’ultimo · ◀ ▶ spostano la lancia' : hint(a.mouse ? 'CLIC SINISTRO = affondo, all’ultimo attimo' : 'Al contatto si colpisce da solo · SPAZIO = affondo all’ultimo · A/D o tasto destro mirano', '□ = affondo all’ultimo · tieni L2 e muovi la levetta per mirare'), W / 2, H - 120, 22, {
         color: '#fff', align: 'center', baseline: 'middle', weight: 'bold', shadow: true, font: SANS,
       });
       g.globalAlpha = 1;
@@ -1470,9 +1483,12 @@ export class RunScene implements Scene {
     const x0 = W / 2 - 160;
     const y0 = 96;
     const w = 320;
-    const left = Math.max(0, a.target.d - this.d);
-    const px = (m: number) => x0 + w * (1 - Math.min(AIM_WINDOW, m) / AIM_WINDOW);
-    const inZone = left <= a.zone;
+    // quanto manca al contatto; la parte dorata è l'ultimo attimo, quello dell'affondo
+    const left = Math.max(0, a.contactD - this.d);
+    const span = Math.max(1, a.contactD - a.startD);
+    const px = (m: number) => x0 + w * (1 - Math.min(span, m) / span);
+    const zona = Affondo.finestra(ringFeel(a.target).zone) * Math.max(1, this.v) * this.lastTs;
+    const inZone = left <= zona;
     g.save();
     g.fillStyle = 'rgba(10,9,8,0.75)';
     g.beginPath();
@@ -1480,8 +1496,8 @@ export class RunScene implements Scene {
     g.fill();
     g.fillStyle = 'rgba(255,255,255,0.18)';
     g.fillRect(x0, y0, w, 12);
-    g.fillStyle = inZone ? '#4caf50' : 'rgba(76,175,80,0.55)';
-    g.fillRect(px(a.zone), y0, x0 + w - px(a.zone), 12);
+    g.fillStyle = inZone ? COL.gold : 'rgba(226,184,74,0.5)';
+    g.fillRect(px(zona), y0, x0 + w - px(zona), 12);
     const mx = px(left);
     g.fillStyle = '#fff';
     g.beginPath();
@@ -1491,7 +1507,7 @@ export class RunScene implements Scene {
     g.fill();
     g.fillRect(mx - 1.5, y0 - 2, 3, 16);
     g.restore();
-    text(g, inZone ? 'ORA!' : `${left.toFixed(1)} m`, x0 + w + 14, y0 + 11, 15, { color: inZone ? '#7dff8a' : '#fff', weight: 'bold', font: SANS, shadow: true });
+    text(g, inZone ? 'AFFONDO!' : `${left.toFixed(1)} m`, x0 + w + 14, y0 + 11, 15, { color: inZone ? COL.gold : '#fff', weight: 'bold', font: SANS, shadow: true });
   }
 
   private drawHud(g: CanvasRenderingContext2D): void {

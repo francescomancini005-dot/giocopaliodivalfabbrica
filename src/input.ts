@@ -90,7 +90,7 @@ export const TOUCH = {
   brake: { x: 745, y: 478, r: 40 } as Circle,
   go: { x: 865, y: 440, r: 68 } as Circle,
   reach: { x: 865, y: 315, r: 44 } as Circle,
-  hit: { x: 735, y: 325, r: 60 } as Circle, // COLPISCI: compare solo mentre si mira
+  hit: { x: 735, y: 325, r: 60 } as Circle, // AFFONDO: compare solo mentre si mira
 };
 
 const TOUCH_BASE = Object.fromEntries(Object.entries(TOUCH).map(([k, c]) => [k, { ...c }])) as Record<keyof typeof TOUCH, Circle>;
@@ -137,7 +137,7 @@ export function readControls(): Controls {
 }
 
 /**
- * Vero se il tocco (x, y) è un colpo di lancia: sul telefono solo il pulsante COLPISCI,
+ * Vero se il tocco (x, y) è un colpo di lancia: sul telefono solo il pulsante AFFONDO,
  * col mouse il clic sinistro ovunque, con la tastiera SPAZIO/INVIO (x = TASTO).
  */
 export function isShotTap(x: number, y: number): boolean {
@@ -152,7 +152,7 @@ export function isOnDriveButton(x: number, y: number): boolean {
   return [TOUCH.left, TOUCH.right, TOUCH.brake, TOUCH.reach, TOUCH.go].some((c) => Math.hypot(x - c.x, y - c.y) <= c.r * 1.15);
 }
 
-/** ready = momento buono per colpire (il pulsante COLPISCI diventa verde). */
+/** ready = ultimo attimo prima del contatto (il pulsante AFFONDO diventa verde). */
 /** Il joystick: base trasparente dove si è appoggiato il pollice e pomello che segue il dito. */
 function drawJoystick(g: CanvasRenderingContext2D): void {
   const j = input.joy;
@@ -239,7 +239,7 @@ export function drawTouchButtonsLegacy(g: CanvasRenderingContext2D, aiming: bool
   if (aiming) drawHitButton(g, inCircle(TOUCH.hit), ready);
 }
 
-/** Il grande pulsante COLPISCI: oro, verde nel momento giusto, con una punta di lancia disegnata. */
+/** Il grande pulsante AFFONDO: oro, verde nell'attimo in cui l'affondo vale, con una punta di lancia disegnata. */
 function drawHitButton(g: CanvasRenderingContext2D, pressed: boolean, ready: boolean): void {
   const b = TOUCH.hit;
   const t = performance.now() / 1000;
@@ -274,7 +274,7 @@ function drawHitButton(g: CanvasRenderingContext2D, pressed: boolean, ready: boo
   g.lineTo(b.x - 26, b.y - 18);
   g.closePath();
   g.fill();
-  text(g, 'COLPISCI', b.x, b.y + 18, 17, { color: '#2a1a08', align: 'center', baseline: 'middle', weight: '700', font: SANS, spacing: 1 });
+  text(g, 'AFFONDO', b.x, b.y + 18, 17, { color: '#2a1a08', align: 'center', baseline: 'middle', weight: '700', font: SANS, spacing: 1 });
   g.restore();
 }
 
