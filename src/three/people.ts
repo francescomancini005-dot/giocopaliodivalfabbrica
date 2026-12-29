@@ -2,17 +2,32 @@
 //  - il giudice di gara, sempre vestito di nero, con la bandiera del via (la alza quando si è pronti, la abbassa al via);
 //  - il maestro d'armi del rione in gara (casacca del rione con lo stemma);
 //  - un collaboratore del rione (maglia del rione): nello Scontro Diretto chiude la sbarra dietro la gabbia.
-// Con grafica Alta/Ultra sono figure realistiche (lo stesso modello MakeHuman del cavaliere), in Leggera quelle semplici.
+// Sono le persone vere del Palio de Bastioli (persona.ts), con qualunque grafica. Se i loro modelli non sono arrivati:
+// con grafica Alta/Ultra il modello MakeHuman del cavaliere, in Leggera le figure semplici.
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { assets } from '../assets';
 import { RIONI } from '../rioni';
 import type { RioneId } from '../rules';
+import { PersonaVera, personeVere } from './persona';
 import { REAL_BONES, findBone, horseSettings, paintSuit, rotateWorld } from './rider';
+import type { Figura } from './spettatori';
 
 export type Role = 'giudice' | 'maestro' | 'collaboratore';
 
 const UP = new THREE.Vector3(0, 1, 0);
+
+/** Chi è chi: il giudice e il maestro d'armi sono uomini, il collaboratore cambia con il rione. */
+function figuraDi(role: Role, rione: RioneId | null): Figura {
+  if (role === 'giudice') return 'uomo';
+  if (role === 'maestro') return 'uomo3';
+  return rione === 'badia' ? 'uomo2' : rione === 'osteria' ? 'donna3' : 'donna';
+}
+
+/** Le persone si fanno vere se ci sono i modelli del Palio de Bastioli, o con il cavaliere realistico. */
+function realistiche(): boolean {
+  return personeVere() || !!(horseSettings.realistic && assets.riderReal);
+}
 
 /** Ruota l'osso (nel mondo) perché il segmento osso→figlio punti nella direzione data. */
 function aimBone(bone: THREE.Object3D, child: THREE.Object3D, dir: THREE.Vector3): void {
@@ -26,6 +41,7 @@ function aimBone(bone: THREE.Object3D, child: THREE.Object3D, dir: THREE.Vector3
 export class FieldPerson {
   readonly root = new THREE.Group();
   readonly realistic: boolean;
+  readonly vere = personeVere(); // persona vera del Palio de Bastioli
   private readonly bones: Record<string, THREE.Bone> = {};
   private base: [THREE.Object3D, THREE.Quaternion][] = [];
   private mixer: THREE.AnimationMixer | null = null;
@@ -34,9 +50,16 @@ export class FieldPerson {
   private raiseTarget = 0;
   private pull = 0; // gesto di chiudere la sbarra (1 → 0)
   private readonly face = new THREE.Vector3();
+  private vera: PersonaVera | null = null;
 
   constructor(readonly role: Role, readonly rione: RioneId | null) {
-    this.realistic = !!(horseSettings.realistic && assets.riderReal);
+    this.realistic = realistiche();
+    if (this.vere) {
+      // la persona vera ha già la sua bandiera (il giudice) e si muove da sola
+      this.vera = new PersonaVera(figuraDi(role, rione), role, rione);
+      this.root.add(this.vera.root);
+      return;
+    }
     if (this.realistic) this.buildReal();
     else this.buildSimple();
     if (role === 'giudice') this.addFlag();
@@ -177,6 +200,10 @@ export class FieldPerson {
     this.t += dt;
     this.raise += (this.raiseTarget - this.raise) * Math.min(1, dt * (this.raiseTarget > this.raise ? 5 : 9));
     this.pull = Math.max(0, this.pull - dt * 1.6);
+    if (this.vera) {
+      this.vera.anima(dt, { bandiera: this.role === 'giudice' ? this.raise : 0, tira: this.pull });
+      return;
+    }
     if (this.mixer) {
       this.mixer.update(dt);
       return;
@@ -204,8 +231,8 @@ const pool: FieldPerson[] = [];
 
 /** Prende una persona già pronta (se c'è) o ne crea una nuova. */
 export function acquirePerson(role: Role, rione: RioneId | null): FieldPerson {
-  const realistic = !!(horseSettings.realistic && assets.riderReal);
-  const i = pool.findIndex((p) => p.role === role && p.rione === rione && p.realistic === realistic);
+  const realistic = realistiche();
+  const i = pool.findIndex((p) => p.role === role && p.rione === rione && p.realistic === realistic && p.vere === personeVere());
   if (i >= 0) {
     const p = pool.splice(i, 1)[0];
     p.raiseFlag(false);

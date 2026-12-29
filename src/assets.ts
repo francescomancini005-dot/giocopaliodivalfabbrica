@@ -18,24 +18,32 @@ export const assets = {
   skyHigh: false, // true quando il cielo è quello a 2k
   /** Persone vere (MPFB, versione leggera, dal Palio de Bastioli) per la gente vicina alla pista: solo sul computer. */
   figure: {} as Partial<Record<Figura, GLTF>>,
+  /** Le stesse sei figure, modello completo e leggero (stesso scheletro): giudici, addetti e staff del paddock. */
+  persone: {} as Partial<Record<Figura, { vicino: GLTF; lontano: GLTF }>>,
   copertine: {} as Record<string, HTMLImageElement>,
   suoni: {} as Record<string, ArrayBuffer>,
 };
 
 const FIGURE: Figura[] = ['uomo', 'uomo2', 'uomo3', 'donna', 'donna2', 'donna3'];
 
-/** Le sei figure del pubblico vicino (circa 360 KB in tutto). Se non arrivano, resta il pubblico semplice. */
+/**
+ * Le sei figure, ognuna in due versioni: completa (circa 560 KB, per chi sta a piedi vicino alla telecamera) e leggera
+ * (circa 60 KB, anche per il pubblico vicino, solo sul computer). Se una non arriva: persone di prima e pubblico semplice.
+ */
 function loadFigure(): Promise<unknown> {
+  const carica = (nome: string) =>
+    new GLTFLoader()
+      .setMeshoptDecoder(MeshoptDecoder) // i file sono compressi (meshopt)
+      .loadAsync(`${import.meta.env.BASE_URL}models/${nome}.glb`);
   return Promise.all(
-    FIGURE.map((f) =>
-      new GLTFLoader()
-        .setMeshoptDecoder(MeshoptDecoder) // i file sono compressi (meshopt)
-        .loadAsync(`${import.meta.env.BASE_URL}models/atleta-${f}-lontano.glb`)
-        .then((g) => {
-          assets.figure[f] = g;
-        })
-        .catch((e) => console.warn('figura del pubblico non caricata', f, e)),
-    ),
+    FIGURE.map(async (f) => {
+      const [lontano, vicino] = await Promise.all([
+        carica(`atleta-${f}-lontano`).catch((e) => console.warn('figura leggera non caricata', f, e)),
+        carica(`atleta-${f}`).catch((e) => console.warn('figura completa non caricata', f, e)),
+      ]);
+      if (lontano && !MOBILE) assets.figure[f] = lontano;
+      if (lontano && vicino) assets.persone[f] = { vicino, lontano };
+    }),
   );
 }
 
@@ -53,7 +61,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 export async function loadAssets(progress: (p: number) => void, heavy: boolean): Promise<void> {
   const ids: RioneId[] = ['pedicino', 'badia', 'osteria'];
   let done = 0;
-  const total = ids.length + (heavy ? 5 : 3) + 2;
+  const total = ids.length + (heavy ? 5 : 3) + 3;
   const tick = () => progress(++done / total);
   const jobs: Promise<unknown>[] = [
     ...ids.map((id) =>
@@ -76,7 +84,7 @@ export async function loadAssets(progress: (p: number) => void, heavy: boolean):
   ];
   // ciò che non è indispensabile ha un tempo massimo: con una rete lentissima si entra lo stesso (senza quel pezzo)
   if (heavy) jobs.push(entro(loadHorseReal(), 25000).finally(tick), entro(loadRiderReal(), 25000).finally(tick));
-  if (!MOBILE) jobs.push(entro(loadFigure(), 20000));
+  jobs.push(entro(loadFigure(), 25000).finally(tick));
   jobs.push(entro(loadCopertine(), 20000).finally(tick), entro(loadSuoni(), 20000).finally(tick));
   await Promise.all(jobs);
 }

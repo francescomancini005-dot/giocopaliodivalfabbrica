@@ -14,6 +14,7 @@ import { assets } from '../assets';
 import type { RioneId } from '../rules';
 import { Particelle, creaBandiere, creaFasci, type Bandiera } from './atmosfera';
 import { buildPaddock } from './paddock';
+import { creaStaff, personeVere, scegliDettagli } from './persona';
 import { creaSpettatori, type Spettatore } from './spettatori';
 import { impostaLuceCielo, pbr, type TimeOfDay } from './graphics';
 import {
@@ -126,6 +127,8 @@ export class World {
   /** Prima fila delle tribune e gente in piedi in curva: persone vere (vedi spettatori.ts). */
   private primaFila: Crowd | null = null;
   private inPiedi: Crowd | null = null;
+  /** Carabinieri, sicurezza e veterinario del paddock, persone vere (vedi persona.ts). */
+  private staff: { group: THREE.Group; aggiorna(dt: number): void } | null = null;
 
   /** Quante persone sulle tribune (1 = tutte): con lo schermo diviso se ne disegnano meno. */
   setCrowdDensity(k: number): void {
@@ -726,7 +729,10 @@ export class World {
     // dietro la curva senza tribune (verso il bosco e il Chiascio) non c'è pubblico: c'è il paddock, con furgoni e camper
     // dei cavalli, carabinieri, ambulanza, box del veterinario e transenne
     const staff = buildPaddock(this.scene, S / 2, RAIL_OUT);
-    if (figure) {
+    if (personeVere()) {
+      this.staff = creaStaff(staff);
+      this.scene.add(this.staff.group);
+    } else if (figure) {
       const divise = { carabiniere: '#16213d', sicurezza: '#ff8a1c', veterinario: '#f4f4f2' } as const;
       this.inPiedi = creaSpettatori(staff.map((p) => ({ x: p.x, z: p.z, yaw: p.yaw, maglia: new THREE.Color(divise[p.ruolo]) })), seeds, this.crowdUniforms.uTime, { value: 0 });
       this.scene.add(this.inPiedi.group);
@@ -1154,6 +1160,9 @@ export class World {
     this.crowdUniforms.uTime.value = this.t;
     this.particelle?.aggiorna();
     this.crowdUniforms.uCheer.value = this.cheer;
+    // persone a piedi: lo staff del paddock respira e si guarda attorno; il modello completo solo ai più vicini
+    this.staff?.aggiorna(dt);
+    scegliDettagli(this.camera);
     // polvere
     const arr = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
     let i = 0;
