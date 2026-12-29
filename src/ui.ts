@@ -47,7 +47,7 @@ export const COL = {
   goldDark: '#c29a45', // testo secondario
   good: '#6fdc84',
   bad: '#ff7676',
-  panel: '#16100b',
+  panel: '#0e0d0c',
   dim: 'rgba(241,230,207,0.6)',
 };
 
@@ -84,55 +84,44 @@ export function pressButtons(buttons: Button[], x: number, y: number): boolean {
 export const uiFocus = { drawn: [] as Button[], focused: null as Button | null };
 
 /** Pulsante: oro pieno (principale) o scuro con filo d'oro; si illumina sotto il mouse. */
+/** Pulsante a pillola, come nel menu: oro pieno (principale) o vetro scuro con un filo d'oro. */
 export function drawButton(g: CanvasRenderingContext2D, b: Button): void {
   uiFocus.drawn.push(b);
   const padFocus = input.padActive && uiFocus.focused === b;
   const hover = padFocus || (!input.touchUI && !input.padActive && hitButton(b, input.mouse.x, input.mouse.y));
-  const r = Math.min(8, b.h / 2);
+  const r = b.h / 2;
   g.save();
-  g.shadowColor = 'rgba(0,0,0,0.55)';
-  g.shadowBlur = hover ? 18 : 10;
-  g.shadowOffsetY = 4;
   g.beginPath();
   g.roundRect(b.x, b.y, b.w, b.h, r);
   if (b.primary) {
     const gr = g.createLinearGradient(0, b.y, 0, b.y + b.h);
-    gr.addColorStop(0, hover ? '#ffe9a3' : '#f6d985');
-    gr.addColorStop(0.5, hover ? '#e7bd4f' : '#d9a93a');
-    gr.addColorStop(1, '#a5761c');
+    gr.addColorStop(0, hover ? '#ffe9a3' : '#f3d27a');
+    gr.addColorStop(1, hover ? '#e0b043' : '#c99a2e');
     g.fillStyle = gr;
+    g.shadowColor = 'rgba(226,184,74,0.45)';
+    g.shadowBlur = hover ? 22 : 12;
   } else {
-    const gr = g.createLinearGradient(0, b.y, 0, b.y + b.h);
-    gr.addColorStop(0, hover ? 'rgba(70,50,30,0.95)' : 'rgba(40,28,18,0.92)');
-    gr.addColorStop(1, hover ? 'rgba(40,28,18,0.95)' : 'rgba(20,14,9,0.92)');
-    g.fillStyle = gr;
+    g.fillStyle = hover ? 'rgba(60,44,24,0.86)' : 'rgba(14,10,6,0.66)';
+    g.shadowColor = 'rgba(0,0,0,0.45)';
+    g.shadowBlur = 10;
   }
   g.fill();
   g.shadowColor = 'transparent';
-  // riflesso in alto
-  g.save();
-  g.clip();
-  const sh = g.createLinearGradient(0, b.y, 0, b.y + b.h * 0.5);
-  sh.addColorStop(0, b.primary ? 'rgba(255,255,255,0.45)' : 'rgba(255,230,170,0.12)');
-  sh.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = sh;
-  g.fillRect(b.x, b.y, b.w, b.h * 0.5);
-  g.restore();
-  g.lineWidth = b.primary ? 1.5 : hover ? 2 : 1.25;
-  g.strokeStyle = b.primary ? '#7a5512' : hover ? '#f0cc6a' : 'rgba(226,184,74,0.75)';
+  g.lineWidth = padFocus ? 2.5 : 1;
+  g.strokeStyle = b.primary ? (padFocus ? '#fff3c4' : 'rgba(122,85,18,0.9)') : padFocus ? '#fff3c4' : hover ? '#f0cc6a' : 'rgba(226,184,74,0.55)';
   g.stroke();
   if (padFocus) {
-    // cornice del pulsante scelto con il controller
-    g.lineWidth = 3;
-    g.strokeStyle = '#fff3c4';
+    // alone del pulsante scelto con il controller
+    g.lineWidth = 1.5;
+    g.strokeStyle = 'rgba(255,243,196,0.5)';
     g.beginPath();
-    g.roundRect(b.x - 4, b.y - 4, b.w + 8, b.h + 8, r + 3);
+    g.roundRect(b.x - 5, b.y - 5, b.w + 10, b.h + 10, r + 5);
     g.stroke();
   }
-  const size = Math.min(b.primary ? 22 : 19, b.h * 0.46);
+  const size = Math.min(b.primary ? 19 : 16, b.h * 0.42);
   text(g, b.label.toUpperCase(), b.x + b.w / 2, b.y + b.h / 2 + 1, size, {
-    weight: '700', align: 'center', baseline: 'middle', font: SANS, spacing: 2,
-    color: b.primary ? '#2a1a08' : hover ? '#ffe9a8' : COL.ink, maxWidth: b.w - 16,
+    weight: b.primary ? '800' : '700', align: 'center', baseline: 'middle', font: SANS, spacing: 2,
+    color: b.primary ? '#21160a' : hover ? '#ffe9a8' : COL.parchment, maxWidth: b.w - 20,
   });
   g.restore();
 }
@@ -150,10 +139,11 @@ export interface TextOpts {
 
 export function text(g: CanvasRenderingContext2D, s: string, x: number, y: number, size: number, o: TextOpts = {}): void {
   g.save();
-  const font = o.font ?? SERIF;
+  // stile console: Cinzel solo per i titoli grandi, tutto il resto in Barlow (scritte pulite, non da pergamena)
+  const font = o.font ?? (size >= 26 ? SERIF : SANS);
   // Barlow Condensed è stretto: un filo più grande per la stessa leggibilità; "bold" diventa 700 in entrambi
   const sz = font === SANS ? Math.round(size * 1.12) : size;
-  const weight = o.weight === 'bold' ? '700' : o.weight ?? (font === SANS ? '500' : '400');
+  const weight = o.weight === 'bold' ? '700' : o.weight ?? (font === SANS ? (o.font ? '500' : '600') : '700');
   g.font = `${weight} ${sz}px ${font}`;
   g.fillStyle = o.color ?? COL.ink;
   g.textAlign = o.align ?? 'left';
@@ -168,49 +158,37 @@ export function text(g: CanvasRenderingContext2D, s: string, x: number, y: numbe
   g.restore();
 }
 
-/** Pannello "laccato": scuro e caldo, doppio filo d'oro, angoli decorati. (Il nome resta "parchment" per compatibilità.) */
+/** Riquadro in stile console: vetro scuro, angoli tondi, un filo d'oro sottile e una luce calda dall'alto. */
 export function parchment(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
   g.save();
-  g.shadowColor = 'rgba(0,0,0,0.6)';
-  g.shadowBlur = 28;
-  g.shadowOffsetY = 10;
+  g.shadowColor = 'rgba(0,0,0,0.55)';
+  g.shadowBlur = 30;
+  g.shadowOffsetY = 8;
   g.beginPath();
-  g.roundRect(x, y, w, h, 6);
+  g.roundRect(x, y, w, h, 18);
   const gr = g.createLinearGradient(x, y, x, y + h);
-  gr.addColorStop(0, 'rgba(36,25,16,0.94)');
-  gr.addColorStop(1, 'rgba(15,10,7,0.95)');
+  gr.addColorStop(0, 'rgba(22,17,12,0.9)');
+  gr.addColorStop(1, 'rgba(8,6,4,0.92)');
   g.fillStyle = gr;
   g.fill();
   g.shadowColor = 'transparent';
-  // luce calda dall'alto
   g.save();
   g.clip();
-  const glow = g.createRadialGradient(x + w / 2, y, 10, x + w / 2, y, Math.max(w, h) * 0.8);
-  glow.addColorStop(0, 'rgba(226,184,74,0.16)');
+  const glow = g.createRadialGradient(x + w / 2, y - h * 0.2, 10, x + w / 2, y, Math.max(w, h) * 0.75);
+  glow.addColorStop(0, 'rgba(226,184,74,0.13)');
   glow.addColorStop(1, 'rgba(226,184,74,0)');
   g.fillStyle = glow;
   g.fillRect(x, y, w, h);
+  // riflesso sottile sul bordo alto, come il vetro
+  const top = g.createLinearGradient(0, y, 0, y + 40);
+  top.addColorStop(0, 'rgba(255,240,200,0.07)');
+  top.addColorStop(1, 'rgba(255,240,200,0)');
+  g.fillStyle = top;
+  g.fillRect(x, y, w, 40);
   g.restore();
-  // doppio filo d'oro
-  g.lineWidth = 1.5;
-  g.strokeStyle = 'rgba(226,184,74,0.9)';
+  g.lineWidth = 1;
+  g.strokeStyle = 'rgba(226,184,74,0.42)';
   g.stroke();
-  g.beginPath();
-  g.roundRect(x + 6, y + 6, w - 12, h - 12, 3);
-  g.lineWidth = 0.75;
-  g.strokeStyle = 'rgba(226,184,74,0.45)';
-  g.stroke();
-  // angoli: piccoli rombi d'oro
-  g.fillStyle = COL.gold;
-  for (const [cx, cy] of [[x + 6, y + 6], [x + w - 6, y + 6], [x + 6, y + h - 6], [x + w - 6, y + h - 6]]) {
-    g.beginPath();
-    g.moveTo(cx, cy - 5);
-    g.lineTo(cx + 5, cy);
-    g.lineTo(cx, cy + 5);
-    g.lineTo(cx - 5, cy);
-    g.closePath();
-    g.fill();
-  }
   g.restore();
 }
 
@@ -218,7 +196,7 @@ export function parchment(g: CanvasRenderingContext2D, x: number, y: number, w: 
 export function drawFlagCount(g: CanvasRenderingContext2D, n: number, x: number, y: number, label: string): void {
   if (!n) return;
   g.save();
-  g.fillStyle = 'rgba(12,8,5,0.7)';
+  g.fillStyle = 'rgba(8,7,6,0.7)';
   g.beginPath();
   g.roundRect(x, y - 13, 40 + n * 16 + label.length * 7.5, 26, 7);
   g.fill();
@@ -269,27 +247,15 @@ export function drawEdgeWarning(g: CanvasRenderingContext2D, side: number, k: nu
 }
 
 /** Fregio orizzontale d'oro: due linee che sfumano e un rombo al centro (sotto i titoli). */
+/** Separatore: un filo d'oro che sfuma ai lati (niente fregi: stile console). */
 export function ornament(g: CanvasRenderingContext2D, cx: number, y: number, w: number): void {
   g.save();
-  for (const s of [-1, 1]) {
-    const gr = g.createLinearGradient(cx, 0, cx + (s * w) / 2, 0);
-    gr.addColorStop(0, 'rgba(226,184,74,0.95)');
-    gr.addColorStop(1, 'rgba(226,184,74,0)');
-    g.strokeStyle = gr;
-    g.lineWidth = 1.2;
-    g.beginPath();
-    g.moveTo(cx + s * 10, y);
-    g.lineTo(cx + (s * w) / 2, y);
-    g.stroke();
-  }
-  g.fillStyle = COL.gold;
-  g.beginPath();
-  g.moveTo(cx, y - 5);
-  g.lineTo(cx + 6, y);
-  g.lineTo(cx, y + 5);
-  g.lineTo(cx - 6, y);
-  g.closePath();
-  g.fill();
+  const gr = g.createLinearGradient(cx - w / 2, 0, cx + w / 2, 0);
+  gr.addColorStop(0, 'rgba(226,184,74,0)');
+  gr.addColorStop(0.5, 'rgba(226,184,74,0.75)');
+  gr.addColorStop(1, 'rgba(226,184,74,0)');
+  g.fillStyle = gr;
+  g.fillRect(cx - w / 2, y - 0.5, w, 1);
   g.restore();
 }
 
@@ -297,8 +263,8 @@ export function ornament(g: CanvasRenderingContext2D, cx: number, y: number, w: 
 export function hudBar(g: CanvasRenderingContext2D, h = 46): void {
   g.save();
   const gr = g.createLinearGradient(0, 0, 0, h);
-  gr.addColorStop(0, 'rgba(12,8,5,0.92)');
-  gr.addColorStop(1, 'rgba(22,15,10,0.78)');
+  gr.addColorStop(0, 'rgba(8,7,6,0.92)');
+  gr.addColorStop(1, 'rgba(12,11,10,0.78)');
   g.fillStyle = gr;
   fascia(g, 0, h);
   const line = g.createLinearGradient(0, 0, W, 0);

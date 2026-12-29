@@ -96,7 +96,7 @@ export class ProvaScene implements Scene {
 
   draw(g: CanvasRenderingContext2D): void {
     const t = this.t;
-    g.fillStyle = 'rgba(20,12,6,0.35)';
+    g.fillStyle = 'rgba(8,7,6,0.35)';
     pieno(g);
     parchment(g, 140, 40, 680, 470);
     text(g, `Prova ${t.prova + 1} di 4`, W / 2, 84, 18, { align: 'center', color: COL.goldDark, font: SANS, weight: 'bold' });

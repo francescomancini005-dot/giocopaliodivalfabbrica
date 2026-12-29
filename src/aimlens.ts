@@ -101,7 +101,7 @@ export function drawAimLens(g: CanvasRenderingContext2D, t: LensTarget, cx: numb
   g.beginPath();
   g.arc(cx, cy, r, 0, Math.PI * 2);
   g.stroke();
-  g.fillStyle = 'rgba(20,12,6,0.85)';
+  g.fillStyle = 'rgba(8,7,6,0.85)';
   g.beginPath();
   g.roundRect(cx - 26, cy + r - 9, 52, 18, 6);
   g.fill();

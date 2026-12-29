@@ -243,7 +243,7 @@ export class PlayersScene implements Scene {
   // ------------------------------------------------------------------ disegno
 
   draw(g: CanvasRenderingContext2D): void {
-    g.fillStyle = 'rgba(8,5,3,0.72)';
+    g.fillStyle = 'rgba(6,5,4,0.72)';
     pieno(g);
     text(g, this.title.toUpperCase(), W / 2, 40, 26, { color: COL.gold, align: 'center', weight: '700', spacing: 2, shadow: true });
     ornament(g, W / 2, 54, 380);
@@ -257,7 +257,7 @@ export class PlayersScene implements Scene {
     drawButton(g, this.backBtn);
     if (this.two && this.seats.some((s) => s.step === 'join')) drawButton(g, this.autoBtn);
     if (this.readyT >= 0) {
-      g.fillStyle = 'rgba(8,5,3,0.55)';
+      g.fillStyle = 'rgba(6,5,4,0.55)';
       pieno(g);
       text(g, 'IN SELLA!', W / 2, H / 2 + 10, 54, { color: COL.gold, align: 'center', weight: '700', spacing: 4, shadow: true });
     }
@@ -283,7 +283,7 @@ export class PlayersScene implements Scene {
   private drawSeat(g: CanvasRenderingContext2D, s: Seat, i: number, x: number, y: number, w: number, h: number): void {
     const col = P_COL[i];
     g.save();
-    g.fillStyle = 'rgba(20,14,9,0.88)';
+    g.fillStyle = 'rgba(10,9,8,0.88)';
     g.beginPath();
     g.roundRect(x, y, w, h, 12);
     g.fill();

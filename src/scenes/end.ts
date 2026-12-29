@@ -64,7 +64,7 @@ export class EndScene implements Scene {
     const two = !!t && t.players.length > 1;
     const player = two ? undefined : t?.player;
     const gNum = t ? t.players.indexOf(this.winner) + 1 : 0;
-    g.fillStyle = 'rgba(20,12,6,0.35)';
+    g.fillStyle = 'rgba(8,7,6,0.35)';
     pieno(g);
 
     // il drappo del Palio

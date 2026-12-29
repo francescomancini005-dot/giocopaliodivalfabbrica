@@ -13,6 +13,7 @@ import { Stall } from './stall';
 import { assets } from '../assets';
 import type { RioneId } from '../rules';
 import { Particelle, creaBandiere, creaFasci, type Bandiera } from './atmosfera';
+import { buildPaddock } from './paddock';
 import { creaSpettatori, type Spettatore } from './spettatori';
 import { impostaLuceCielo, pbr, type TimeOfDay } from './graphics';
 import {
@@ -91,7 +92,7 @@ interface Dust {
 
 export class World {
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 1500);
+  readonly camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 2200);
   readonly rings: THREE.Mesh[] = [];
   readonly ringGroup = new THREE.Group();
   readonly saracino = new THREE.Group();
@@ -291,7 +292,7 @@ export class World {
     const sky = new THREE.Mesh(geo, mat);
     sky.name = 'sky'; // nascosto quando c'è la foto HDRI del cielo
     this.scene.add(sky);
-    this.scene.fog = new THREE.Fog(0xd8e0e2, 140, 760); // foschia del pomeriggio: le colline lontane sfumano
+    this.scene.fog = new THREE.Fog(0xd8e0e2, 260, 1500); // foschia del pomeriggio: le colline lontane sfumano
   }
 
   private buildLights(): void {
@@ -317,7 +318,8 @@ export class World {
 
   private buildGround(): void {
     // prato: texture PBR (le UV del piano vanno da 0 a 1 su 1600 m → ripetizione ogni 4 m)
-    const grass = new THREE.Mesh(new THREE.CircleGeometry(230, 64), pbr('grass', 115, { color: 0xb8d49a }));
+    // prato attorno alla pista: solo la parte in piano (oltre comincia il terreno vero della valle, con il fiume)
+    const grass = new THREE.Mesh(new THREE.CircleGeometry(66, 64).scale(1.6, 1, 1), pbr('grass', 115, { color: 0xa8c48a }));
     grass.rotation.x = -Math.PI / 2;
     grass.position.y = -0.03;
     grass.receiveShadow = true;
@@ -721,21 +723,12 @@ export class World {
       this.primaFila = creaSpettatori(davanti, seeds, this.crowdUniforms.uTime, this.crowdUniforms.uCheer, true);
       this.scene.add(this.primaFila.group);
     }
-    // gente in piedi dietro la staccionata nella curva senza tribune (due file, con spazi)
+    // dietro la curva senza tribune (verso il bosco e il Chiascio) non c'è pubblico: c'è il paddock, con furgoni e camper
+    // dei cavalli, carabinieri, ambulanza, box del veterinario e transenne
+    const staff = buildPaddock(this.scene, S / 2, RAIL_OUT);
     if (figure) {
-      const inPiedi: Spettatore[] = [];
-      const cx = S / 2;
-      for (const fila of [0, 1]) {
-        const rr = RAIL_OUT + 0.9 + fila * 0.75;
-        for (let a = -Math.PI / 2 + 0.25; a < Math.PI / 2 - 0.25; a += 0.62 / rr) {
-          if (seeds() < 0.35 + fila * 0.2) continue;
-          const tinta = seeds() < 0.5 ? [P.primary, B.primary, '#161616', '#ffffff'][Math.floor(seeds() * 4)] : ['#e9e4d8', '#39424f', '#7b2f3a', '#54616b', '#20242c', '#a98d5f'][Math.floor(seeds() * 6)];
-          const x = cx + rr * Math.cos(a);
-          const z = rr * Math.sin(a);
-          inPiedi.push({ x, z, yaw: Math.atan2(-Math.cos(a), -Math.sin(a)), maglia: new THREE.Color(tinta) });
-        }
-      }
-      this.inPiedi = creaSpettatori(inPiedi, seeds, this.crowdUniforms.uTime, this.crowdUniforms.uCheer);
+      const divise = { carabiniere: '#16213d', sicurezza: '#ff8a1c', veterinario: '#f4f4f2' } as const;
+      this.inPiedi = creaSpettatori(staff.map((p) => ({ x: p.x, z: p.z, yaw: p.yaw, maglia: new THREE.Color(divise[p.ruolo]) })), seeds, this.crowdUniforms.uTime, { value: 0 });
       this.scene.add(this.inPiedi.group);
     }
     // bandiere dei rioni sventolate dal pubblico
@@ -775,12 +768,9 @@ export class World {
   }
 
   private buildBackdrop(): void {
-    buildBackdrop(this.scene);
-    // la tensostruttura bianca
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(28, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xd8d8d2, roughness: 0.9 }));
-    dome.scale.set(1, 0.55, 0.8);
-    dome.position.set(110, 0, 12);
-    this.scene.add(dome);
+    // paesaggio sulla pianta vera: paese a est, Chiascio e statale a ovest, stadio e palazzetto a nord (al posto della
+    // vecchia tensostruttura bianca, che nella realtà non c'è)
+    buildBackdrop(this.scene, this.crowdUniforms.uTime);
     // torri faro (di sera si accendono)
     const lampMat = new THREE.MeshLambertMaterial({ color: 0x8a8a8a });
     this.floodHeadMat = new THREE.MeshBasicMaterial({ color: 0x8a8a8a });
@@ -1042,7 +1032,7 @@ export class World {
       this.skyMat.uniforms.bottom.value.set(0x3a3550);
       sc.environmentIntensity = 0.14;
       impostaLuceCielo(0.14, new THREE.Color(0.08, 0.1, 0.18)); // cielo di notte (la foto è di giorno)
-      sc.fog = new THREE.Fog(0x121828, 80, 420);
+      sc.fog = new THREE.Fog(0x121828, 120, 700);
       this.hemi.color.set(0x5d6f9a);
       this.hemi.groundColor.set(0x2a2218);
       this.hemi.intensity = 0.35;
@@ -1060,7 +1050,7 @@ export class World {
       this.skyMat.uniforms.bottom.value.set(0xe8eef0);
       sc.environmentIntensity = 0.8;
       impostaLuceCielo(this.dayBackground ? 0.62 : 0.25); // un po' meno della foto: senza riflessi la sabbia sembrava più chiara
-      sc.fog = new THREE.Fog(0xd8e0e2, 140, 760);
+      sc.fog = new THREE.Fog(0xd8e0e2, 260, 1500);
       this.hemi.color.set(0xcfe2ff);
       this.hemi.groundColor.set(0x8a6f48);
       this.hemi.intensity = 0.42;

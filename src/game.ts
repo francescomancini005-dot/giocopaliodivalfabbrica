@@ -335,7 +335,7 @@ export class Game {
     const v = c.getContext('2d')!;
     const gr = v.createRadialGradient(240, 135, 90, 240, 135, 290);
     gr.addColorStop(0, 'rgba(0,0,0,0)');
-    gr.addColorStop(1, 'rgba(20,10,0,0.35)');
+    gr.addColorStop(1, 'rgba(0,0,0,0.35)');
     v.fillStyle = gr;
     v.fillRect(0, 0, 480, 270);
     this.vignetteCanvas = c;
@@ -438,7 +438,7 @@ export class Game {
   }
 
   private drawPause(g: CanvasRenderingContext2D): void {
-    g.fillStyle = 'rgba(8,5,3,0.62)';
+    g.fillStyle = 'rgba(6,5,4,0.62)';
     pieno(g);
     const h = this.pauseButtons.length * 60 + 130;
     parchment(g, W / 2 - 200, 100, 400, h);
@@ -472,7 +472,7 @@ export class Game {
   private drawPauseButton(g: CanvasRenderingContext2D): void {
     const b = Game.PAUSE_BTN;
     g.save();
-    g.fillStyle = 'rgba(12,8,5,0.7)';
+    g.fillStyle = 'rgba(8,7,6,0.7)';
     g.beginPath();
     g.roundRect(b.x, b.y, b.w, b.h, 8);
     g.fill();
@@ -736,7 +736,7 @@ export class Game {
       uiFocus.focused = this.padTargets.find((b) => b.primary) ?? this.padTargets[0] ?? null;
     }
     if (this.fade > 0) {
-      g.fillStyle = `rgba(8,5,3,${Math.min(1, this.fade / 0.35)})`;
+      g.fillStyle = `rgba(6,5,4,${Math.min(1, this.fade / 0.35)})`;
       pieno(g);
       this.fade = Math.max(0, this.fade - dt);
     }
@@ -746,7 +746,7 @@ export class Game {
   }
 
   private drawRotateHint(g: CanvasRenderingContext2D): void {
-    g.fillStyle = 'rgba(20,12,6,0.94)';
+    g.fillStyle = 'rgba(8,7,6,0.94)';
     pieno(g);
     text(g, '↻', W / 2, H / 2 - 40, 120, { color: COL.gold, align: 'center', baseline: 'middle', font: SERIF });
     text(g, 'Gira il telefono in orizzontale', W / 2, H / 2 + 70, 44, { color: COL.parchment, align: 'center', weight: 'bold' });

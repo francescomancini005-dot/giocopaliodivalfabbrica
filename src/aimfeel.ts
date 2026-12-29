@@ -38,7 +38,7 @@ export class AimFeel {
 /** Barra del respiro e indicatore del ritmo, disegnati sotto il mirino. */
 export function drawAimFeel(g: CanvasRenderingContext2D, f: AimFeel, x: number, y: number, touch: boolean, font: string): void {
   g.save();
-  g.fillStyle = 'rgba(25,16,8,0.7)';
+  g.fillStyle = 'rgba(10,9,8,0.7)';
   g.beginPath();
   g.roundRect(x - 110, y - 10, 220, 20, 8);
   g.fill();

@@ -24,6 +24,8 @@ export const SARACINO_BANDS = [
   { radiusCm: 12, points: 10 },
 ] as const;
 export const SARACINO_REST_POINTS = 2;
+/** Raggio della punta della lancia (il segno che lascia sul disco): basta che il segno tocchi il disco per colpirlo. */
+export const TIP_RADIUS_CM = 0.9;
 /** Metà spessore della linea di separazione: colpirla vale la media dei due settori (es. 20|60 = 40). */
 export const LINE_HALF_WIDTH_CM = 0.35;
 
@@ -43,7 +45,15 @@ export function timeAdjustment(time: number, std: number, bonusAllowed: boolean)
  * x positivo = verso il bordo esterno, dove c'è la mezzaluna da 60.
  */
 export function saracinoPoints(x: number, y: number): number {
-  if (Math.hypot(x, y) > DISK_RADIUS_CM) return 0;
+  const dist = Math.hypot(x, y);
+  // la punta ha uno spessore: se il centro del segno è appena fuori ma il segno tocca il disco, il colpo vale il settore
+  // toccato (quello sul bordo, nel punto più vicino)
+  if (dist > DISK_RADIUS_CM + TIP_RADIUS_CM) return 0;
+  if (dist > DISK_RADIUS_CM - 0.01) {
+    const k = (DISK_RADIUS_CM - 0.01) / dist;
+    x *= k;
+    y *= k;
+  }
   const d = Math.hypot(x - DISK_RADIUS_CM, y);
   const values = [...SARACINO_BANDS.map((b) => b.points), SARACINO_REST_POINTS];
   for (let i = 0; i < SARACINO_BANDS.length; i++) {

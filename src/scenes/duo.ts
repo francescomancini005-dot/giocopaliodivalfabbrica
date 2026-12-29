@@ -61,7 +61,7 @@ export class DuoPracticeScene implements Scene {
   }
 
   draw(g: CanvasRenderingContext2D): void {
-    g.fillStyle = 'rgba(20,12,6,0.35)';
+    g.fillStyle = 'rgba(8,7,6,0.35)';
     pieno(g);
     parchment(g, 140, 40, 680, 470);
     text(g, this.label(), W / 2, 96, 30, { align: 'center', weight: 'bold' });

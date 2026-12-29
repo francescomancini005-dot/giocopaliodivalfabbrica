@@ -1,6 +1,7 @@
 // Suoni generati dal codice: zoccoli, colpi, tamburi, chiarine. Il pubblico invece è registrato-sintetico (file in suoni/,
 // dal Palio de Bastioli): brusio e tifo sempre in ciclo, boato e "ooooh" a comando. Senza i file resta il brusio di prima.
 // I colpi e le cadute fanno anche vibrare il controller, se collegato.
+import { assets } from './assets';
 import { rumble } from './gamepad';
 export class Sfx {
   private ctx: AudioContext | null = null;
@@ -69,8 +70,12 @@ export class Sfx {
   private caricaPubblico(): void {
     const c = this.ctx!;
     for (const nome of ['brusio', 'tifo', 'boato', 'ohh'] as const) {
-      fetch(`${import.meta.env.BASE_URL}suoni/${nome}.mp3`)
-        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+      // già scaricati durante il caricamento; altrimenti si scaricano adesso
+      const pronto = assets.suoni[nome];
+      (pronto
+        ? Promise.resolve(pronto.slice(0))
+        : fetch(`${import.meta.env.BASE_URL}suoni/${nome}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+      )
         .then((b) => c.decodeAudioData(b))
         .then((buf) => {
           this.voci[nome] = buf;
