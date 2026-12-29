@@ -5,6 +5,9 @@ import { RunScene } from './scenes/run';
 import { PadTestScene } from './scenes/padtest';
 import { PEZZI_DA_PREPARARE, TitleScene, preparaUnPezzo } from './scenes/title';
 import { newTournament } from './tournament';
+import { simulateAnelli, simulateSaracino } from './ai';
+import { horseOf } from './horses';
+import { StandingsScene } from './scenes/standings';
 import { COL, H, SANS, W, pieno, schermo, text } from './ui';
 import { bootGuard } from './three/graphics';
 
@@ -93,7 +96,15 @@ Promise.all([loadFonts(), loadAssets((p) => (loading.progress = p * 0.85), game.
     game.menuFactory = () => new TitleScene(game);
     // Scorciatoie per provare una parte sola: ?prova=anelli | ?prova=saracino | ?prova=finale | ?prova=controller
     const prova = new URLSearchParams(location.search).get('prova');
-    if (prova === 'controller') {
+    if (import.meta.env.DEV && (prova === 'classifica' || prova === 'classifica-finale')) {
+      // solo per le prove: classifica con risultati inventati
+      const t = (game.tournament = newTournament('pedicino'));
+      t.prova = prova === 'classifica' ? 1 : 3;
+      for (const id of ['pedicino', 'badia', 'osteria'] as const) {
+        for (let i = 0; i <= t.prova; i++) t.results[id][i] = i % 2 ? simulateSaracino(t.skill[id], horseOf(id)) : simulateAnelli(t.skill[id], horseOf(id));
+      }
+      game.go(new StandingsScene(game));
+    } else if (prova === 'controller') {
       game.go(new PadTestScene(game, () => game.go(new TitleScene(game))));
     } else if (prova) {
       game.tournament = newTournament('pedicino');

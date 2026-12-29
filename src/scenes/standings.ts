@@ -5,7 +5,7 @@ import { horseOf } from '../horses';
 import { RIONI } from '../rioni';
 import { scoreRun, type RioneId } from '../rules';
 import { PROVE, isHuman, playerTag, shuffle, standings, type Tournament } from '../tournament';
-import { COL, SANS, W, drawButton, drawShield, parchment, pressButtons, text, type Button, pieno } from '../ui';
+import { COL, SANS, W, drawButton, drawShield, pieno, pressButtons, schermo, text, type Button } from '../ui';
 import { drawSaracinoDisk } from '../diskdraw';
 import { EndScene } from './end';
 import { DuelScene } from './duel';
@@ -22,7 +22,7 @@ export class StandingsScene implements Scene {
     const bx = W / 2 - 160;
     if (!this.last) {
       this.buttons = [{
-        x: bx, y: 452, w: 320, h: 52, label: 'Prossima prova', primary: true,
+        x: bx, y: 452, w: 300, h: 48, label: 'Prossima prova', primary: true,
         onClick: () => {
           t.prova++;
           t.turn = 0;
@@ -34,7 +34,7 @@ export class StandingsScene implements Scene {
       const [a, b] = standings(t).map((s) => s.id);
       const playerIn = isHuman(t, a) || isHuman(t, b);
       this.buttons = [{
-        x: bx, y: 452, w: 320, h: 52, primary: true,
+        x: bx, y: 452, w: 300, h: 48, primary: true,
         label: playerIn ? 'Allo Scontro Diretto!' : 'Guarda lo Scontro Diretto',
         onClick: () => {
           if (isHuman(t, a) && isHuman(t, b)) {
@@ -56,51 +56,91 @@ export class StandingsScene implements Scene {
     return this.game.tournament!;
   }
 
-  update(): void {
+  update(dt: number): void {
+    this.tempo = Math.min(9, this.tempo + dt);
     this.game.world.orbit(performance.now() / 1000);
   }
 
+  private tempo = 0;
+
   draw(g: CanvasRenderingContext2D): void {
     const t = this.t;
-    g.fillStyle = 'rgba(20,12,6,0.35)';
+    const { x0, y1 } = schermo.intero;
+    const L = schermo.sicura.x0 + 48;
+    // come nel menu: la scena dietro, scurita a sinistra e in basso
+    const sin = g.createLinearGradient(x0, 0, W * 0.95, 0);
+    sin.addColorStop(0, 'rgba(6,4,2,0.9)');
+    sin.addColorStop(1, 'rgba(6,4,2,0.55)');
+    g.fillStyle = sin;
     pieno(g);
-    parchment(g, 90, 36, 780, 486);
-    text(g, this.last ? 'Classifica finale delle qualificazioni' : `Classifica dopo la prova ${t.prova + 1}`, W / 2, 84, 28, { align: 'center', weight: 'bold' });
+    const giu = g.createLinearGradient(0, 360, 0, y1);
+    giu.addColorStop(0, 'rgba(6,4,2,0)');
+    giu.addColorStop(1, 'rgba(6,4,2,0.8)');
+    g.fillStyle = giu;
+    pieno(g);
 
-    const cols = [450, 545, 640, 735];
-    PROVE.forEach((p, i) => text(g, p.short, cols[i], 124, 14, { align: 'center', font: SANS, weight: 'bold', color: COL.goldDark }));
-    text(g, 'Totale', 815, 124, 14, { align: 'center', font: SANS, weight: 'bold', color: COL.goldDark });
+    text(g, 'CLASSIFICA', L, 62, 34, { color: COL.gold, weight: '700', spacing: 2, shadow: true });
+    text(g, this.last ? 'FINE DELLE QUALIFICAZIONI · I PRIMI DUE VANNO ALLO SCONTRO DIRETTO' : `DOPO LA PROVA ${t.prova + 1} DI ${PROVE.length} · ${PROVE[t.prova].short.toUpperCase()}`, L, 86, 11, {
+      color: COL.parchment, font: SANS, weight: '600', spacing: 3,
+    });
+
+    // colonne: una per prova, poi il totale
+    const RX = W - 60;
+    const cols = [RX - 360, RX - 275, RX - 190, RX - 105];
+    const TOT = RX - 20;
+    PROVE.forEach((pv, i) => text(g, pv.short.toUpperCase(), cols[i], 128, 11, { align: 'center', font: SANS, weight: '700', color: i === t.prova ? COL.gold : 'rgba(244,233,210,0.5)', spacing: 1.5 }));
+    text(g, 'TOTALE', TOT, 128, 11, { align: 'center', font: SANS, weight: '700', color: COL.gold, spacing: 1.5 });
 
     standings(t).forEach((st, rank) => {
-      const y = 140 + rank * 86;
+      const entra = Math.min(1, Math.max(0, (this.tempo - rank * 0.12) / 0.35));
+      const y = 142 + rank * 92 + (1 - entra) * 16;
       const r = RIONI[st.id];
+      const primo = rank === 0;
       const qualified = this.last && rank < 2;
-      g.fillStyle = qualified ? 'rgba(111,220,132,0.13)' : this.last ? 'rgba(255,118,118,0.1)' : 'rgba(255,255,255,0.04)';
+      g.save();
+      g.globalAlpha = entra;
+      // la riga è una tessera: vetro scuro; la prima ha la cornice d'oro e l'alone
       g.beginPath();
-      g.roundRect(120, y, 720, 74, 10);
+      g.roundRect(L, y, RX + 30 - L, 78, 14);
+      g.fillStyle = primo ? 'rgba(40,30,14,0.82)' : 'rgba(12,9,6,0.72)';
+      g.shadowColor = primo ? 'rgba(226,184,74,0.35)' : 'rgba(0,0,0,0.4)';
+      g.shadowBlur = primo ? 22 : 10;
       g.fill();
-      text(g, `${rank + 1}°`, 140, y + 46, 26, { weight: 'bold' });
-      drawShield(g, 208, y + 37, 44, r);
-      text(g, r.name + playerTag(t, st.id), 245, y + 36, 22, { weight: 'bold' });
-      if (this.last) {
-        text(g, qualified ? 'allo Scontro Diretto' : 'eliminato', 245, y + 58, 14, { font: SANS, weight: 'bold', color: qualified ? COL.good : COL.bad });
-      }
+      g.shadowColor = 'transparent';
+      g.lineWidth = primo ? 2 : 1;
+      g.strokeStyle = primo ? '#f0cc6a' : 'rgba(226,184,74,0.3)';
+      g.stroke();
+      // striscia nel colore del rione
+      g.fillStyle = r.primary;
+      g.beginPath();
+      g.roundRect(L, y, 6, 78, [14, 0, 0, 14]);
+      g.fill();
+      text(g, String(rank + 1), L + 38, y + 52, 34, { align: 'center', weight: '700', color: primo ? COL.gold : COL.parchment });
+      drawShield(g, L + 92, y + 39, 46, r);
+      text(g, r.name + playerTag(t, st.id), L + 128, y + 37, 22, { weight: '700', color: COL.parchment });
+      const stato = this.last ? (qualified ? 'ALLO SCONTRO DIRETTO' : 'ELIMINATO') : primo ? 'IN TESTA' : '';
+      if (stato) text(g, stato, L + 128, y + 59, 11, { font: SANS, weight: '700', spacing: 2, color: this.last ? (qualified ? COL.good : COL.bad) : COL.goldDark });
       t.results[st.id].forEach((res, i) => {
         if (res && res.kind === 'saracino') {
           // il disco con il punto in cui è arrivata la lancia
-          drawSaracinoDisk(g, cols[i] - 22, y + 37, 17, res.hit ? [{ x: res.hit.x, y: res.hit.y, color: r.primary, ring: r.secondary }] : [], false);
-          text(g, String(scoreRun(res).total), cols[i] + 20, y + 44, 20, { align: 'center', font: SANS });
+          drawSaracinoDisk(g, cols[i] - 20, y + 39, 15, res.hit ? [{ x: res.hit.x, y: res.hit.y, color: r.primary, ring: r.secondary }] : [], false);
+          text(g, String(scoreRun(res).total), cols[i] + 18, y + 46, 19, { align: 'center', font: SANS, weight: '600', color: COL.parchment });
         } else {
-          text(g, res ? String(scoreRun(res).total) : '–', cols[i], y + 44, 20, { align: 'center', font: SANS });
+          text(g, res ? String(scoreRun(res).total) : '–', cols[i], y + 46, 19, { align: 'center', font: SANS, weight: '600', color: res ? COL.parchment : 'rgba(244,233,210,0.35)' });
         }
       });
-      text(g, String(st.total), 815, y + 46, 30, { align: 'center', weight: 'bold', color: st.total >= 0 ? COL.good : COL.bad });
+      text(g, String(st.total), TOT, y + 50, 30, { align: 'center', weight: '700', color: st.total >= 0 ? (primo ? COL.gold : COL.parchment) : COL.bad });
+      g.restore();
     });
-    for (const b of this.buttons) drawButton(g, b);
+    for (const b of this.buttons) {
+      b.x = L;
+      b.y = 432;
+      drawButton(g, b);
+    }
     if (this.last && t.players.length > 1) {
       const [a, b2] = standings(t).map((x) => x.id);
       if (isHuman(t, a) && isHuman(t, b2)) {
-        text(g, 'Tutti e due allo Scontro: si gioca a schermo diviso!', W / 2, 516, 13, { align: 'center', font: SANS, color: COL.goldDark, weight: 'bold' });
+        text(g, 'Tutti e due allo Scontro: si gioca a schermo diviso!', L + 340, 464, 13, { font: SANS, color: COL.goldDark, weight: '700' });
       }
     }
   }
