@@ -175,6 +175,18 @@ export class Rider {
   readonly root = new THREE.Group();
   private readonly mixer: THREE.AnimationMixer | null = null;
   private readonly actions: Record<string, THREE.AnimationAction> = {};
+  /** Cavallo realistico: perno del corpo, ossa per misurare beccheggio e appoggi, altezza degli zoccoli a riposo. */
+  private corpo: THREE.Group | null = null;
+  /** Il modello del cavallo (dentro root, o dentro il perno del corpo). */
+  private modello: THREE.Object3D | null = null;
+  private corpoY = 0;
+  private chestTail: [THREE.Bone, THREE.Bone] | null = null;
+  private zoccoli: THREE.Bone[] = [];
+  private terraRest = 0;
+  private beccheggioMedio = NaN;
+  private alzata = 0;
+  /** Quanto la sella sale e scende rispetto a riposo (il cavaliere ne assorbe una parte con le ginocchia). */
+  private sobbalzo = 0;
   private current = '';
   /** Gruppo del cavaliere: si muove con il galoppo. */
   private readonly seat = new THREE.Group();
@@ -266,6 +278,7 @@ export class Rider {
         }
       });
       this.root.add(model);
+      this.modello = model;
       // ombra di contatto: anche dove l'ombra vera è sfocata o assente (telefono, lontano) il cavallo poggia a terra
       const contatto = ombraContatto(info.height * 1.75, info.height * 0.62);
       contatto.position.y = 0.025;
@@ -283,6 +296,20 @@ export class Rider {
           model.position.x -= (c.x + t.x) / 2;
           model.position.z -= (c.z + t.z) / 2 + SEAT.horseZ;
           saddleY = Math.max(c.y, t.y) + SEAT.horseY;
+          // perno a metà del corpo: da qui si corregge il beccheggio e l'altezza (zoccoli a terra), vedi correggiGaloppo
+          this.root.remove(model);
+          const corpo = new THREE.Group();
+          corpo.name = 'corpo-cavallo';
+          corpo.position.set(0, (c.y + t.y) / 2, -SEAT.horseZ);
+          model.position.sub(corpo.position);
+          corpo.add(model);
+          this.root.add(corpo);
+          this.corpo = corpo;
+          this.corpoY = corpo.position.y;
+          this.chestTail = [chest, tail];
+          this.zoccoli = ['DEF-f_hoof.L', 'DEF-f_hoof.R', 'DEF-r_hoof.L', 'DEF-r_hoof.R'].map((n) => findBone(model, n)).filter((b): b is THREE.Bone => !!b);
+          this.root.updateMatrixWorld(true);
+          this.terraRest = this.zoccoloPiuBasso();
         }
       }
       this.mixer = new THREE.AnimationMixer(model);
@@ -309,8 +336,8 @@ export class Rider {
     this.seatHome.q.copy(this.seat.quaternion);
     this.findBack();
     // cavallo realistico: sella e gualdrappa vere, legate allo scheletro (si piegano con la schiena)
-    if (this.kind?.realistic && this.root.children[0]) {
-      this.tackSway = buildHorseTack(this.root, this.root.children[0], saddleY, this.rione, ['DEF-spine.002', 'DEF-spine.003', 'DEF-spine.004', 'DEF-spine.005', 'DEF-spine.006', 'DEF-chest']);
+    if (this.kind?.realistic && this.modello) {
+      this.tackSway = buildHorseTack(this.root, this.modello, saddleY, this.rione, ['DEF-spine.002', 'DEF-spine.003', 'DEF-spine.004', 'DEF-spine.005', 'DEF-spine.006', 'DEF-chest']);
       if (this.tackSway) this.boxTack.forEach((m) => (m.visible = false));
     }
     if (horseSettings.realistic && assets.riderReal) this.buildRealHuman();
@@ -416,7 +443,7 @@ export class Rider {
 
   /** Due ossa della schiena del cavallo (davanti e dietro la sella): da qui si legge come si muove il dorso. */
   private findBack(): void {
-    const model = this.root.children[0];
+    const model = this.modello ?? this.root.children[0];
     if (!model || !this.kind) return;
     const names = this.kind.realistic ? ['DEF-spine.004', 'DEF-spine.002'] : ['Torso2', 'Back'];
     const f = findBone(model, names[0]);
@@ -425,6 +452,43 @@ export class Rider {
     this.backBones = [f, b];
     this.mixer?.update(0);
     this.backRest = this.readBack();
+  }
+
+  /** Altezza (nel riferimento del cavallo) dello zoccolo più basso. */
+  private zoccoloPiuBasso(): number {
+    let min = Infinity;
+    for (const z of this.zoccoli) min = Math.min(min, this.root.worldToLocal(z.getWorldPosition(_v1)).y);
+    return min;
+  }
+
+  /**
+   * Il galoppo del modello è fatto a mano ed esagera: il corpo dondola come un cavallo a dondolo e in parte della falcata
+   * tutti gli zoccoli restano sollevati (sembra volare). Qui, dopo l'animazione:
+   * - il beccheggio intorno alla media si riduce del 60% (la schiena di un cavallo vero al galoppo resta quasi piana);
+   * - il corpo si abbassa o si alza perché lo zoccolo più basso tocchi la sabbia (resta una breve fase in volo).
+   */
+  private correggiGaloppo(dt: number, speed: number): void {
+    const corpo = this.corpo!;
+    const [chest, tail] = this.chestTail!;
+    // misura nel riferimento del perno: la correzione del fotogramma prima non conta
+    corpo.updateMatrixWorld(true);
+    const c = corpo.worldToLocal(chest.getWorldPosition(_v1));
+    const t = corpo.worldToLocal(tail.getWorldPosition(_v2));
+    const dz = c.z - t.z;
+    const pitch = Math.atan2(c.y - t.y, Math.abs(dz));
+    if (Number.isNaN(this.beccheggioMedio)) this.beccheggioMedio = pitch;
+    this.beccheggioMedio += (pitch - this.beccheggioMedio) * Math.min(1, dt * 1.2);
+    const forza = 0.6 * Math.min(1, speed / 6); // al passo il dondolio è poco e va lasciato
+    corpo.rotation.x = forza * (pitch - this.beccheggioMedio) * Math.sign(dz || 1);
+    corpo.position.y = this.corpoY;
+    // zoccoli a terra: di quanto lo zoccolo più basso è sopra (o sotto) la sabbia rispetto a riposo
+    this.root.updateMatrixWorld(true);
+    const su = this.zoccoloPiuBasso() - this.terraRest;
+    // in volo resta al massimo qualche centimetro (la fase sospesa del galoppo vero è breve)
+    const volo = speed > 9.5 ? 0.04 : 0;
+    const voluto = su > 0 ? -Math.min(0.35, Math.max(0, su - volo)) : Math.min(0.12, -su);
+    this.alzata += (voluto - this.alzata) * Math.min(1, dt * 22);
+    corpo.position.y = this.corpoY + this.alzata;
   }
 
   private readBack(): { y: number; pitch: number } {
@@ -686,7 +750,9 @@ export class Rider {
     const hips = this.bones.Hips;
     if (hips) {
       const p = this.seat.worldToLocal(hips.getWorldPosition(new THREE.Vector3()));
-      h.position.set(-p.x - 0.09 * this.reach, -p.y + REAL_SEAT.hipY - 0.02 * this.reach, -p.z + REAL_SEAT.hipZ);
+      // le ginocchia assorbono quasi metà del su e giù della sella (al galoppo il cavaliere sta sulle staffe)
+      const ammortizza = -this.sobbalzo * 0.45 * Math.min(1, this.lean / 0.25);
+      h.position.set(-p.x - 0.09 * this.reach, -p.y + REAL_SEAT.hipY - 0.02 * this.reach + ammortizza, -p.z + REAL_SEAT.hipZ);
       h.updateMatrixWorld(true);
     }
     const S = REAL_SEAT;
@@ -991,7 +1057,7 @@ export class Rider {
   /** Cerca nel galoppo l'istante con le zampe più distese (anteriori avanti, posteriori indietro). */
   private findExtendedTime(): number {
     const a = this.actions.gallop;
-    const model = this.root.children[0];
+    const model = this.modello ?? this.root.children[0];
     if (!a || !this.mixer || !model) return 0;
     const front = findBone(model, 'DEF-forearm.L.001') ?? findBone(model, 'DEF-forearm.L');
     const hind = findBone(model, 'DEF-thigh.L.001') ?? findBone(model, 'DEF-thigh.L');
@@ -1184,7 +1250,12 @@ export class Rider {
     const next = this.actions[name];
     next.reset().play();
     const prev = this.actions[this.current];
-    if (prev) next.crossFadeFrom(prev, 0.25, false);
+    if (prev) {
+      // il nuovo passo parte dallo stesso punto della falcata: niente salto nel cambio di andatura
+      const dp = prev.getClip().duration;
+      if (dp > 0 && this.current !== 'idle') next.time = ((prev.time % dp) / dp) * next.getClip().duration;
+      next.crossFadeFrom(prev, this.current === 'canter' || name === 'canter' ? 0.35 : 0.25, false);
+    }
     this.current = name;
   }
 
@@ -1241,6 +1312,7 @@ export class Rider {
       a.timeScale = this.current === 'idle' ? (real ? 0 : 1) : speed / (refs[this.current] ?? 10);
     }
     this.mixer?.update(gdt);
+    if (this.corpo && this.fallT < 0) this.correggiGaloppo(gdt, speed);
     const prevPhase = this.gaitPhase;
     if (a && a.getClip().duration > 0) this.gaitPhase = a.time / a.getClip().duration;
     // appoggi degli zoccoli (quattro per falcata): servono per il suono
@@ -1262,7 +1334,8 @@ export class Rider {
         this.cycleMaxY = now.y;
         this.cycleMaxPhase = this.gaitPhase;
       }
-      this.saddlePivot.position.y = this.height + (now.y - this.backRest.y);
+      this.sobbalzo = now.y - this.backRest.y;
+      this.saddlePivot.position.y = this.height + this.sobbalzo;
       this.saddlePivot.rotation.x = -(now.pitch - this.backRest.pitch) * 0.8;
     }
     // inclinazione in curva (cavallo e cavaliere insieme), arrivo graduale
