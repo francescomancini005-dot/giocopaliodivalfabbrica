@@ -160,7 +160,7 @@ function drawJoystick(g: CanvasRenderingContext2D): void {
   const oy = j.active ? j.oy : 430;
   g.save();
   g.globalAlpha = j.active ? 0.85 : 0.45;
-  g.fillStyle = 'rgba(20,12,6,0.55)';
+  g.fillStyle = 'rgba(8,7,6,0.55)';
   g.beginPath();
   g.arc(ox, oy, JOY_R, 0, Math.PI * 2);
   g.fill();
@@ -201,7 +201,7 @@ export function drawTouchControls(g: CanvasRenderingContext2D, aiming: boolean, 
 function btn_(g: CanvasRenderingContext2D, b: Circle, label: string, on: boolean): void {
   g.save();
   g.globalAlpha = on ? 0.85 : 0.5;
-  g.fillStyle = on ? COL.gold : 'rgba(20,12,6,0.7)';
+  g.fillStyle = on ? COL.gold : 'rgba(8,7,6,0.7)';
   g.beginPath();
   g.arc(b.x, b.y, b.r, 0, Math.PI * 2);
   g.fill();
@@ -220,7 +220,7 @@ export function drawTouchButtonsLegacy(g: CanvasRenderingContext2D, aiming: bool
   const btn = (b: Circle, label: string, on: boolean, big = false) => {
     g.save();
     g.globalAlpha = on ? 0.85 : 0.5;
-    g.fillStyle = on ? COL.gold : 'rgba(20,12,6,0.7)';
+    g.fillStyle = on ? COL.gold : 'rgba(8,7,6,0.7)';
     g.beginPath();
     g.arc(b.x, b.y, b.r, 0, Math.PI * 2);
     g.fill();

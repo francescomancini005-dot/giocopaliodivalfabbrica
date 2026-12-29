@@ -390,7 +390,7 @@ export class TitleScene implements Scene {
     g.shadowBlur = sel ? 24 : 10;
     g.beginPath();
     g.roundRect(x, y, w, h, 10);
-    g.fillStyle = '#1a120a';
+    g.fillStyle = '#100f0d';
     g.fill();
     g.shadowColor = 'transparent';
     g.clip();

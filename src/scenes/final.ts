@@ -1416,7 +1416,7 @@ export class FinalScene implements Scene {
     g.fillStyle = gr;
     pieno(g);
     const left = Math.max(0, FINAL_PATH.targetD - this.aiD());
-    g.fillStyle = 'rgba(25,16,8,0.8)';
+    g.fillStyle = 'rgba(10,9,8,0.8)';
     g.beginPath();
     g.roundRect(W / 2 - 230, 54, 460, 34, 10);
     g.fill();
@@ -1461,7 +1461,7 @@ export class FinalScene implements Scene {
     const y0 = 62;
     const w = 300;
     g.save();
-    g.fillStyle = 'rgba(25,16,8,0.7)';
+    g.fillStyle = 'rgba(10,9,8,0.7)';
     g.beginPath();
     g.roundRect(x0 - 8, y0 - 10, w + 16, 30, 8);
     g.fill();
@@ -1488,7 +1488,7 @@ export class FinalScene implements Scene {
     const px = (m: number) => x0 + w * (1 - Math.min(REACH_WINDOW, m) / REACH_WINDOW);
     const zone = AIM_WINDOW * diff().zone;
     g.save();
-    g.fillStyle = 'rgba(25,16,8,0.75)';
+    g.fillStyle = 'rgba(10,9,8,0.75)';
     g.beginPath();
     g.roundRect(x0 - 6, y0 - 6, w + 12, 24, 8);
     g.fill();
@@ -1514,7 +1514,7 @@ export class FinalScene implements Scene {
     const secs = Math.ceil(this.countdown);
     const urgent = this.countdown <= 10;
     g.save();
-    g.fillStyle = 'rgba(12,8,5,0.75)';
+    g.fillStyle = 'rgba(8,7,6,0.75)';
     g.beginPath();
     g.roundRect(W / 2 - 110, 54, 220, 64, 10);
     g.fill();
@@ -1530,7 +1530,7 @@ export class FinalScene implements Scene {
     // barre del nervosismo
     const bar = (x: number, label: string, n: number, show: boolean) => {
       if (!show) return;
-      g.fillStyle = 'rgba(12,8,5,0.7)';
+      g.fillStyle = 'rgba(8,7,6,0.7)';
       g.fillRect(x, 182, 200, 22);
       g.fillStyle = n > 0.6 ? '#e53935' : n > 0.35 ? '#f2c40c' : '#4caf50';
       g.fillRect(x + 4, 186, 192 * n, 14);
@@ -1557,7 +1557,7 @@ export class FinalScene implements Scene {
     if (this.phase === 'run' && !this.aim) this.drawRaceBar(g);
     if (this.phase !== 'run') return;
     const gx = input.touchUI ? 380 : 20;
-    g.fillStyle = 'rgba(25,16,8,0.75)';
+    g.fillStyle = 'rgba(10,9,8,0.75)';
     g.beginPath();
     g.roundRect(gx, 500, 200, 26, 8);
     g.fill();
@@ -1566,7 +1566,7 @@ export class FinalScene implements Scene {
     g.fillRect(gx + 6, 506, 188 * Math.min(1, this.v / (VMAX * 1.06)), 14);
     text(g, `${Math.round(this.v * 3.6)} km/h`, gx + 100, 518, 12, { color: '#fff', align: 'center', weight: 'bold', font: SANS });
     const st = this.stamina.value;
-    g.fillStyle = 'rgba(25,16,8,0.75)';
+    g.fillStyle = 'rgba(10,9,8,0.75)';
     g.beginPath();
     g.roundRect(gx, 476, 200, 20, 6);
     g.fill();

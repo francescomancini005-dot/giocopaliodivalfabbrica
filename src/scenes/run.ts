@@ -1237,7 +1237,7 @@ export class RunScene implements Scene {
     gr.addColorStop(1, 'rgba(0,0,0,0.45)');
     g.fillStyle = gr;
     pieno(g);
-    g.fillStyle = 'rgba(25,16,8,0.8)';
+    g.fillStyle = 'rgba(10,9,8,0.8)';
     g.beginPath();
     g.roundRect(W / 2 - 230, 54, 460, 34, 10);
     g.fill();
@@ -1297,7 +1297,7 @@ export class RunScene implements Scene {
     const px = (m: number) => x0 + w * (1 - Math.min(AIM_WINDOW, m) / AIM_WINDOW);
     const inZone = left <= a.zone;
     g.save();
-    g.fillStyle = 'rgba(25,16,8,0.75)';
+    g.fillStyle = 'rgba(10,9,8,0.75)';
     g.beginPath();
     g.roundRect(x0 - 6, y0 - 6, w + 12, 24, 8);
     g.fill();
@@ -1365,7 +1365,7 @@ export class RunScene implements Scene {
     const x0 = W - 150;
     const y0 = 56;
     g.save();
-    g.fillStyle = 'rgba(25,16,8,0.6)';
+    g.fillStyle = 'rgba(10,9,8,0.6)';
     g.beginPath();
     g.roundRect(x0, y0, 140, 62, 8);
     g.fill();
@@ -1396,7 +1396,7 @@ export class RunScene implements Scene {
     const top = VMAX * 1.06;
     const ang = (v: number) => Math.PI + (v / top) * Math.PI;
     g.save();
-    g.fillStyle = 'rgba(25,16,8,0.75)';
+    g.fillStyle = 'rgba(10,9,8,0.75)';
     g.beginPath();
     g.arc(cx, cy, r + 10, Math.PI, 0);
     g.fill();
@@ -1419,7 +1419,7 @@ export class RunScene implements Scene {
     text(g, `${Math.round(this.v * 3.6)} km/h`, cx, cy - 14, 13, { color: '#fff', align: 'center', weight: 'bold', font: SANS });
     // fiato del cavallo
     const fy = cy - r - 30;
-    g.fillStyle = 'rgba(25,16,8,0.75)';
+    g.fillStyle = 'rgba(10,9,8,0.75)';
     g.beginPath();
     g.roundRect(cx - 56, fy - 4, 112, 18, 6);
     g.fill();
@@ -1435,7 +1435,7 @@ export class RunScene implements Scene {
     const left = Math.max(0, PRE_TIME - this.preT);
     const urgent = left <= 5;
     g.save();
-    g.fillStyle = 'rgba(12,8,5,0.75)';
+    g.fillStyle = 'rgba(8,7,6,0.75)';
     g.beginPath();
     g.roundRect(W / 2 - 100, 54, 200, 58, 10);
     g.fill();
@@ -1504,7 +1504,7 @@ export function signed(n: number): string {
 /** Scheda del cavallo: nome, carattere e caratteristiche a barre. */
 export function drawHorseCard(g: CanvasRenderingContext2D, h: HorseStats, x: number, y: number): void {
   g.save();
-  g.fillStyle = 'rgba(25,16,8,0.78)';
+  g.fillStyle = 'rgba(10,9,8,0.78)';
   g.beginPath();
   g.roundRect(x, y, 300, 128, 10);
   g.fill();

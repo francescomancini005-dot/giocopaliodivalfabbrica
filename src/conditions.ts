@@ -42,7 +42,7 @@ export function windDrift(c: Conditions, t: number, ring: boolean): number {
 export function drawWind(g: CanvasRenderingContext2D, c: Conditions, x: number, y: number, font: string): void {
   if (!c.wind && !c.heavy) return;
   g.save();
-  g.fillStyle = 'rgba(25,16,8,0.7)';
+  g.fillStyle = 'rgba(10,9,8,0.7)';
   g.beginPath();
   g.roundRect(x, y, 140, 26, 8);
   g.fill();

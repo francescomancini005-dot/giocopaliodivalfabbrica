@@ -47,7 +47,7 @@ export const COL = {
   goldDark: '#c29a45', // testo secondario
   good: '#6fdc84',
   bad: '#ff7676',
-  panel: '#16100b',
+  panel: '#0e0d0c',
   dim: 'rgba(241,230,207,0.6)',
 };
 
@@ -139,10 +139,11 @@ export interface TextOpts {
 
 export function text(g: CanvasRenderingContext2D, s: string, x: number, y: number, size: number, o: TextOpts = {}): void {
   g.save();
-  const font = o.font ?? SERIF;
+  // stile console: Cinzel solo per i titoli grandi, tutto il resto in Barlow (scritte pulite, non da pergamena)
+  const font = o.font ?? (size >= 26 ? SERIF : SANS);
   // Barlow Condensed è stretto: un filo più grande per la stessa leggibilità; "bold" diventa 700 in entrambi
   const sz = font === SANS ? Math.round(size * 1.12) : size;
-  const weight = o.weight === 'bold' ? '700' : o.weight ?? (font === SANS ? '500' : '400');
+  const weight = o.weight === 'bold' ? '700' : o.weight ?? (font === SANS ? (o.font ? '500' : '600') : '700');
   g.font = `${weight} ${sz}px ${font}`;
   g.fillStyle = o.color ?? COL.ink;
   g.textAlign = o.align ?? 'left';
@@ -157,7 +158,6 @@ export function text(g: CanvasRenderingContext2D, s: string, x: number, y: numbe
   g.restore();
 }
 
-/** Pannello "laccato": scuro e caldo, doppio filo d'oro, angoli decorati. (Il nome resta "parchment" per compatibilità.) */
 /** Riquadro in stile console: vetro scuro, angoli tondi, un filo d'oro sottile e una luce calda dall'alto. */
 export function parchment(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
   g.save();
@@ -196,7 +196,7 @@ export function parchment(g: CanvasRenderingContext2D, x: number, y: number, w: 
 export function drawFlagCount(g: CanvasRenderingContext2D, n: number, x: number, y: number, label: string): void {
   if (!n) return;
   g.save();
-  g.fillStyle = 'rgba(12,8,5,0.7)';
+  g.fillStyle = 'rgba(8,7,6,0.7)';
   g.beginPath();
   g.roundRect(x, y - 13, 40 + n * 16 + label.length * 7.5, 26, 7);
   g.fill();
@@ -263,8 +263,8 @@ export function ornament(g: CanvasRenderingContext2D, cx: number, y: number, w: 
 export function hudBar(g: CanvasRenderingContext2D, h = 46): void {
   g.save();
   const gr = g.createLinearGradient(0, 0, 0, h);
-  gr.addColorStop(0, 'rgba(12,8,5,0.92)');
-  gr.addColorStop(1, 'rgba(22,15,10,0.78)');
+  gr.addColorStop(0, 'rgba(8,7,6,0.92)');
+  gr.addColorStop(1, 'rgba(12,11,10,0.78)');
   g.fillStyle = gr;
   fascia(g, 0, h);
   const line = g.createLinearGradient(0, 0, W, 0);

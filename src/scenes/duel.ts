@@ -1068,7 +1068,7 @@ export class DuelScene implements Scene {
       g.restore();
     }
     // linea che divide le due metà
-    g.fillStyle = 'rgba(12,8,5,0.9)';
+    g.fillStyle = 'rgba(8,7,6,0.9)';
     g.fillRect(HW - 2, 0, 4, H);
     g.fillStyle = 'rgba(226,184,74,0.6)';
     g.fillRect(HW - 0.5, 0, 1, H);
@@ -1078,7 +1078,7 @@ export class DuelScene implements Scene {
 
   /** Riquadro "Chi usa cosa?" prima del primo via. */
   private drawClaim(g: CanvasRenderingContext2D): void {
-    g.fillStyle = 'rgba(12,8,5,0.55)';
+    g.fillStyle = 'rgba(8,7,6,0.55)';
     pieno(g);
     parchment(g, 150, 110, 660, 330);
     text(g, 'Chi usa cosa?', W / 2, 152, 28, { align: 'center', weight: 'bold' });
@@ -1111,7 +1111,7 @@ export class DuelScene implements Scene {
   private drawCenter(g: CanvasRenderingContext2D): void {
     const [a, b] = this.pilots;
     g.save();
-    g.fillStyle = 'rgba(12,8,5,0.85)';
+    g.fillStyle = 'rgba(8,7,6,0.85)';
     g.beginPath();
     g.roundRect(W / 2 - 92, 4, 184, this.phase === 'prestart' ? 84 : 50, 10);
     g.fill();
@@ -1126,7 +1126,7 @@ export class DuelScene implements Scene {
       text(g, `0:${String(secs).padStart(2, '0')}`, W / 2, 78, 24, { color: this.countdown <= 10 ? '#ff7676' : COL.gold, align: 'center', weight: '700', font: SANS });
     }
     if (this.outcome && this.phase === 'outcome' && this.pilots.every((p) => !p.aim)) {
-      g.fillStyle = 'rgba(12,8,5,0.75)';
+      g.fillStyle = 'rgba(8,7,6,0.75)';
       fascia(g, 96, 44);
       text(g, this.outcome.text, W / 2, 126, 24, { color: '#ffe27a', align: 'center', weight: 'bold', shadow: true, font: SANS });
     }
@@ -1173,7 +1173,7 @@ export class DuelScene implements Scene {
     const r = p.rione;
     const right = p.side === 1;
     // intestazione
-    g.fillStyle = 'rgba(12,8,5,0.72)';
+    g.fillStyle = 'rgba(8,7,6,0.72)';
     g.fillRect(0, 0, HW, 44);
     const sx = right ? HW - 24 : 24;
     drawShield(g, sx, 22, 26, r);
@@ -1195,13 +1195,13 @@ export class DuelScene implements Scene {
       text(g, `${other.rione.name}: ${os}`, HW / 2, 98, 14, { color: other.inCage ? '#ffd27a' : '#cbb994', align: 'center', weight: '700', shadow: true, font: SANS });
       if (p.inCage && !other.inCage) text(g, `Aspetta ${other.rione.name}…`, HW / 2, 176, 14, { color: '#fff', align: 'center', shadow: true, font: SANS });
       if (p.inCage) {
-        g.fillStyle = 'rgba(12,8,5,0.7)';
+        g.fillStyle = 'rgba(8,7,6,0.7)';
         g.fillRect(HW / 2 - 100, 134, 200, 20);
         g.fillStyle = p.nerv > 0.6 ? '#e53935' : p.nerv > 0.35 ? '#f2c40c' : '#4caf50';
         g.fillRect(HW / 2 - 96, 138, 192 * p.nerv, 12);
         text(g, 'nervosismo', HW / 2, 148, 10, { color: '#fff', align: 'center', weight: '700', font: SANS, shadow: true });
       } else if (p.enterT < 0) {
-        g.fillStyle = 'rgba(12,8,5,0.78)';
+        g.fillStyle = 'rgba(8,7,6,0.78)';
         g.beginPath();
         g.roundRect(HW / 2 - 215, 424, 430, 98, 10);
         g.fill();
@@ -1230,7 +1230,7 @@ export class DuelScene implements Scene {
     if (p.aim) this.drawAim(g, p, p.aim);
     if (this.phase === 'run' && !p.aim) {
       // tachimetro e fiato
-      g.fillStyle = 'rgba(25,16,8,0.75)';
+      g.fillStyle = 'rgba(10,9,8,0.75)';
       g.beginPath();
       g.roundRect(14, 492, 180, 24, 8);
       g.fill();
@@ -1239,7 +1239,7 @@ export class DuelScene implements Scene {
       g.fillRect(20, 497, 168 * Math.min(1, p.v / (VMAX * 1.06)), 14);
       text(g, `${Math.round(p.v * 3.6)} km/h`, 104, 509, 12, { color: '#fff', align: 'center', weight: 'bold', font: SANS });
       const st = p.stamina.value;
-      g.fillStyle = 'rgba(25,16,8,0.75)';
+      g.fillStyle = 'rgba(10,9,8,0.75)';
       g.beginPath();
       g.roundRect(14, 468, 180, 20, 6);
       g.fill();
@@ -1269,7 +1269,7 @@ export class DuelScene implements Scene {
     const x0 = HW / 2 - w / 2;
     const y0 = 62;
     g.save();
-    g.fillStyle = 'rgba(25,16,8,0.7)';
+    g.fillStyle = 'rgba(10,9,8,0.7)';
     g.beginPath();
     g.roundRect(x0 - 8, y0 - 10, w + 16, 46, 8);
     g.fill();
@@ -1309,7 +1309,7 @@ export class DuelScene implements Scene {
     const left = Math.max(0, FINAL_PATH.targetD - p.d);
     const px = (m: number) => x0 + w * (1 - Math.min(REACH_WINDOW, m) / REACH_WINDOW);
     const zone = AIM_WINDOW * diff().zone;
-    g.fillStyle = 'rgba(25,16,8,0.75)';
+    g.fillStyle = 'rgba(10,9,8,0.75)';
     g.beginPath();
     g.roundRect(x0 - 6, y0 - 6, w + 12, 24, 8);
     g.fill();

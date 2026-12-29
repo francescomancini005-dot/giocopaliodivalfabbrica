@@ -54,7 +54,7 @@ export class PadTestScene implements Scene {
   up(): void {}
 
   draw(g: CanvasRenderingContext2D): void {
-    g.fillStyle = 'rgba(8,5,3,0.82)';
+    g.fillStyle = 'rgba(6,5,4,0.82)';
     pieno(g);
     text(g, 'PROVA DEI CONTROLLER', W / 2, 44, 28, { color: COL.gold, align: 'center', weight: '700', spacing: 2 });
     ornament(g, W / 2, 58, 360);
@@ -76,7 +76,7 @@ export class PadTestScene implements Scene {
       const n = slots.findIndex((s) => s.connected && s.browserIndex === p.index);
       const s = slots[n];
       const twin = s && s.twinOf !== null;
-      g.fillStyle = twin ? 'rgba(120,70,20,0.55)' : 'rgba(22,16,11,0.85)';
+      g.fillStyle = twin ? 'rgba(120,70,20,0.55)' : 'rgba(12,11,10,0.85)';
       g.beginPath();
       g.roundRect(x, y, cw, 290, 10);
       g.fill();

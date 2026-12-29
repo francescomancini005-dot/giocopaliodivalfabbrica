@@ -208,9 +208,21 @@ export function bannerTexture(label: string, bg: string, fg: string, r?: Rione):
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   if (r && assets.stemmi[r.id]) {
+    // una parola per metà, rimpicciolita se serve: lo stemma al centro non deve coprire nessuna lettera
+    // (prima la P di PEDICINO finiva sotto lo stemma)
     const parts = label.split(' ');
-    g.fillText(parts[0], 270, 84);
-    g.fillText(parts.slice(1).join(' '), 760, 84);
+    const scrivi = (t: string, cx: number) => {
+      let size = 92;
+      g.font = `bold ${size}px "Palatino Linotype", Georgia, serif`;
+      const max = 512 - 90 - 40; // metà striscione, meno lo stemma e il bordo
+      while (g.measureText(t).width > max && size > 40) {
+        size -= 2;
+        g.font = `bold ${size}px "Palatino Linotype", Georgia, serif`;
+      }
+      g.fillText(t, cx, 84);
+    };
+    scrivi(parts[0], 512 - 90 - 191 + 20);
+    scrivi(parts.slice(1).join(' '), 512 + 90 + 191 - 20);
     drawStemma(g, r, 512, 80, 130);
   } else {
     g.fillText(label, 512, 84);
