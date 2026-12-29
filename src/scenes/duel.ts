@@ -27,6 +27,14 @@ import { RING_VIS } from '../three/world';
 import { COL, H, SANS, W, drawButton, drawFlagCount, drawPenaltyPopup, drawShield, parchment, pressButtons, text, type Button, fascia, pieno, daTastiera } from '../ui';
 import { EndScene } from './end';
 import { CagePath, cageFidget, fidgetPose, pushOutOfCages } from '../cage';
+import { EV_RIVAL_THRUST, EV_THRUST, Playback, Recorder, lerp, wantReplay, type BaseFrame } from '../replay';
+import { drawReplayCard } from '../replayui';
+
+/** Un fotogramma del replay: i due cavalieri (x, z, direzione, metri fatti, velocità) e le punte delle lance. */
+interface DuoFrame extends BaseFrame {
+  s: [number, number, number, number, number, number, number, number, number, number];
+  tip: [THREE.Vector3 | null, THREE.Vector3 | null];
+}
 
 const VMAX = 14;
 const VCRUISE = 10.5;
@@ -172,7 +180,7 @@ class Pilot {
   }
 }
 
-type Phase = 'prestart' | 'run' | 'outcome' | 'pause';
+type Phase = 'prestart' | 'run' | 'outcome' | 'replay' | 'pause';
 
 export class DuelScene implements Scene {
   readonly racing = true;
@@ -193,6 +201,23 @@ export class DuelScene implements Scene {
   private crew: FieldPerson[][] = [];
   private readonly bumpCd = [0, 0];
   private dustT = 0;
+  // replay della prova (a tutto schermo): prima alle spalle di chi ha colpito, poi dall'alto
+  private readonly rec = new Recorder<DuoFrame>();
+  private readonly pendingEv = [0, 0];
+  private readonly lastTip: [THREE.Vector3 | null, THREE.Vector3 | null] = [null, null];
+  private replay: Playback<DuoFrame> | null = null;
+  private replayed = false;
+  private replayT = 0;
+  private replayPass = 0;
+  private replayHit = 0;
+  private replayFrom = 0;
+  private replayTo = 0;
+  private replayHero = 0;
+  private replaySaved: { mx: number; mz: number; mh: number; d: number; v: number }[] = [];
+  private replayDisks: boolean[] = [];
+  private readonly rCamPos = new THREE.Vector3();
+  private readonly rCamLook = new THREE.Vector3();
+  private rCamInit = false;
 
   /** a = Giocatore 1 (percorso normale), b = Giocatore 2 (percorso speculare). */
   constructor(private readonly game: Game, a: RioneId, b: RioneId, private readonly practice = false) {
@@ -235,7 +260,8 @@ export class DuelScene implements Scene {
     this.game.world.focus = null;
   }
 
-  views(): SplitView[] {
+  views(): SplitView[] | null {
+    if (this.phase === 'replay') return null; // il replay è a tutto schermo, con la telecamera del mondo
     return this.pilots.map((p, i) => ({ camera: p.cam, x: i * 0.5, y: 0, w: 0.5, h: 1 }));
   }
 
@@ -320,6 +346,9 @@ export class DuelScene implements Scene {
     w.followShadow(null); // le ombre coprono tutto il campo: i due cavalieri sono lontani
     w.fxScale = 1;
     this.outcome = null;
+    this.rec.clear();
+    this.replayed = false;
+    this.pendingEv[0] = this.pendingEv[1] = 0;
     this.phase = 'prestart';
     this.phaseT = 0;
     this.countdown = COUNTDOWN;
@@ -523,6 +552,10 @@ export class DuelScene implements Scene {
 
   padPress(k: PadButton, pad: number): boolean {
     if (this.phase === 'pause') return false;
+    if (this.phase === 'replay') {
+      if (k === 'cross' || k === 'square') this.endReplay();
+      return k === 'cross' || k === 'square';
+    }
     if (!this.ready) {
       if (k === 'cross') this.claim(pad);
       return k === 'cross' || k === 'square';
@@ -549,7 +582,8 @@ export class DuelScene implements Scene {
     for (const p of this.pilots) {
       if (typeof p.src === 'number') continue;
       const held = key(actionKeyFor(p.src));
-      if (held && !p.actionHeld) this.action(p);
+      if (held && !p.actionHeld && this.phase === 'replay') this.endReplay();
+      else if (held && !p.actionHeld) this.action(p);
       p.actionHeld = held;
     }
   }
@@ -577,7 +611,14 @@ export class DuelScene implements Scene {
       for (const p of this.pilots) this.updatePilot(p, dt);
       this.checkFalls();
       this.checkOutcome();
-      if (this.phase === 'outcome' && this.phaseT > 2.7 && this.pilots.every((p) => !p.aim)) this.toPause();
+      this.record(dt);
+      if (this.phase === 'outcome' && this.phaseT > 2.7 && this.pilots.every((p) => !p.aim)) {
+        if (!this.replayed && this.wantsReplay()) this.startReplay();
+        else this.toPause();
+      }
+    } else if (this.phase === 'replay') {
+      this.updateReplay(dt);
+      return;
     }
     this.placeRiders(dt);
     for (const p of this.pilots) this.updateCamera(p, dt);
@@ -824,6 +865,8 @@ export class DuelScene implements Scene {
       p.impactHit = a.hit;
       p.camCut = true;
       p.rider.thrust();
+      this.lastTip[p.side] = this.tipWorld(p, a);
+      this.pendingEv[p.side] = p.side === 0 ? EV_THRUST : EV_RIVAL_THRUST;
     }
     if (a.hit) {
       p.hitAt = p.t;
@@ -899,6 +942,165 @@ export class DuelScene implements Scene {
     }
     this.phase = 'outcome';
     this.phaseT = 0;
+  }
+
+  // ------------------------------------------------------------------ replay
+
+  private record(dt: number): void {
+    if (this.rec.frames.length === 0) this.rec.on = true;
+    if (this.phase === 'outcome' && this.phaseT > 2.4) this.rec.on = false;
+    if (!this.rec.on) return;
+    let ev = 0;
+    const tip: [THREE.Vector3 | null, THREE.Vector3 | null] = [null, null];
+    for (const p of this.pilots) {
+      const i = p.side;
+      if (p.aim && !p.aim.resolved) this.lastTip[i] = this.tipWorld(p, p.aim);
+      // il colpo si vede quando la lancia arriva davvero al dischetto
+      const held = this.pendingEv[i] !== 0 && p.d < FINAL_PATH.targetD - 1.8 && !(this.phase === 'outcome' && this.phaseT > 2.3);
+      if (!held) {
+        ev |= this.pendingEv[i];
+        this.pendingEv[i] = 0;
+      }
+      tip[i] = (p.aim && !p.aim.resolved) || held ? this.lastTip[i]?.clone() ?? null : null;
+    }
+    const [a, b] = this.pilots;
+    const wa = a.toWorld(a.mx, a.mz);
+    const wb = b.toWorld(b.mx, b.mz);
+    this.rec.push({ dt, ev, tip, s: [wa.x, wa.z, a.headingWorld(a.mh), a.d, a.v, wb.x, wb.z, b.headingWorld(b.mh), b.d, b.v] });
+  }
+
+  private wantsReplay(): boolean {
+    if (!this.outcome || this.rec.frames.length < 10) return false;
+    const [a, b] = this.pilots;
+    const photo = a.hitAt !== null && b.hitAt !== null && Math.abs(a.hitAt - b.hitAt) < 0.35;
+    const w = this.outcome.winner;
+    if (!w && !photo) return false;
+    return wantReplay(photo || (!!w && this.wins[w] >= 2));
+  }
+
+  private startReplay(): void {
+    this.replayed = true;
+    const pb = new Playback(this.rec.frames);
+    const w = this.outcome?.winner;
+    this.replayHero = w ? this.pilots.findIndex((p) => p.rione.id === w) : 0;
+    const times = [pb.timeOf(EV_THRUST), pb.timeOf(EV_RIVAL_THRUST)].filter((x) => x >= 0);
+    const heroT = pb.timeOf(this.replayHero === 0 ? EV_THRUST : EV_RIVAL_THRUST);
+    this.replayHit = heroT >= 0 ? heroT : times.length ? Math.min(...times) : pb.total - 0.6;
+    this.replayFrom = Math.max(0, this.replayHit - 2.4);
+    this.replayTo = Math.min(pb.total, (times.length ? Math.max(...times) : this.replayHit) + 0.5);
+    this.replayPass = 0;
+    pb.seek(this.replayFrom);
+    this.replay = pb;
+    this.replayT = 0;
+    this.replaySaved = this.pilots.map((p) => ({ mx: p.mx, mz: p.mz, mh: p.mh, d: p.d, v: p.v }));
+    this.replayDisks = this.game.world.finalDisks.map((d) => d.visible);
+    this.game.world.finalDisks.forEach((d) => (d.visible = true));
+    for (const p of this.pilots) p.eyeBlend.stop();
+    this.phase = 'replay';
+    this.rCamInit = false;
+  }
+
+  private replaySpeed(t: number): number {
+    if (this.replayPass === 1) return 0.12;
+    return t < this.replayHit - 0.35 ? 1 : 0.14;
+  }
+
+  private updateReplay(dt: number): void {
+    const pb = this.replay!;
+    this.replayT += dt;
+    if (this.replayPass === 0 && pb.t >= this.replayTo) {
+      this.replayPass = 1;
+      pb.seek(Math.max(this.replayFrom, this.replayHit - 0.45));
+      this.rCamInit = false;
+    }
+    const step = this.replayT < 0.4 ? 0 : dt * this.replaySpeed(pb.t);
+    const ev = pb.advance(step);
+    const { a, b, f } = pb.sample();
+    this.pilots.forEach((p, i) => {
+      const o = i * 5;
+      const x = lerp(a.s[o], b.s[o], f);
+      const z = lerp(a.s[o + 1], b.s[o + 1], f);
+      const h = a.s[o + 2] + angDiff(b.s[o + 2], a.s[o + 2]) * f;
+      const d = lerp(a.s[o + 3], b.s[o + 3], f);
+      const v = lerp(a.s[o + 4], b.s[o + 4], f);
+      p.rider.setBank(0);
+      p.rider.setPose(x, z, h);
+      const toT = FINAL_PATH.targetD - d;
+      p.rider.setLanceLower(toT < 26 && toT > -1 ? 1 : 0);
+      const ta = a.tip[i];
+      const tb = b.tip[i];
+      p.rider.aimLanceAt(ta && tb ? ta.clone().lerp(tb, f) : tb);
+      if (ev & (i === 0 ? EV_THRUST : EV_RIVAL_THRUST)) {
+        p.rider.thrust();
+        if (i === this.replayHero) this.game.sfx.hit();
+      }
+      p.rider.update(step, v);
+      for (let n = p.rider.takeFootfalls(); n > 0; n--) this.game.sfx.hoof(0.05 + Math.min(1, v / 14) * 0.12);
+    });
+    // telecamera
+    const cam = this.game.world.camera;
+    const pos = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    let fov = 46;
+    if (this.replayPass === 0) {
+      const o = this.replayHero * 5;
+      const x = lerp(a.s[o], b.s[o], f);
+      const z = lerp(a.s[o + 1], b.s[o + 1], f);
+      const h = a.s[o + 2];
+      const fx = Math.cos(h);
+      const fz = Math.sin(h);
+      pos.set(x - fx * 5.5 + fz * 1.6, 3.0, z - fz * 5.5 - fx * 1.6);
+      look.set(x + fx * 6, 1.4, z + fz * 6);
+      fov = 50;
+    } else {
+      const nx = -Math.sin(DIAG);
+      const nz = Math.cos(DIAG);
+      pos.set(Math.cos(DIAG) * 7 + nx * 2.2, 6.5, Math.sin(DIAG) * 7 + nz * 2.2);
+      look.set(-Math.cos(DIAG) * 1.5, 1.2, -Math.sin(DIAG) * 1.5);
+    }
+    const k = this.rCamInit ? 1 - Math.exp(-dt * 6) : 1;
+    this.rCamInit = true;
+    this.rCamPos.lerp(pos, k);
+    this.rCamLook.lerp(look, k);
+    cam.position.copy(this.rCamPos);
+    cam.lookAt(this.rCamLook);
+    cam.fov = fov;
+    cam.updateProjectionMatrix();
+    this.game.world.focus = null;
+    if (this.replayPass === 1 && (pb.t >= this.replayTo || pb.done)) this.endReplay();
+  }
+
+  private endReplay(): void {
+    if (this.phase !== 'replay') return;
+    this.pilots.forEach((p, i) => Object.assign(p, this.replaySaved[i]));
+    this.game.world.finalDisks.forEach((d, i) => (d.visible = this.replayDisks[i] ?? true));
+    for (const p of this.pilots) {
+      p.rider.aimLanceAt(null);
+      p.camInit = false;
+    }
+    this.toPause();
+  }
+
+  private drawReplay(g: CanvasRenderingContext2D): void {
+    const pb = this.replay!;
+    const [a, b] = this.pilots;
+    let footer: string | undefined;
+    if (pb.t >= this.replayHit) {
+      if (a.hitAt !== null && b.hitAt !== null) {
+        const gap = Math.abs(a.hitAt - b.hitAt);
+        const first = a.hitAt < b.hitAt ? a : b;
+        footer = gap <= TIE_WINDOW ? `Colpi insieme (${gap.toFixed(2).replace('.', ',')} s): 0 a 0` : `${first.rione.name} prima di ${gap.toFixed(2).replace('.', ',')} s`;
+      } else if (this.outcome?.winner) footer = `Prova a ${RIONI[this.outcome.winner].name}`;
+    }
+    const span = Math.max(0.01, this.replayTo - this.replayFrom);
+    drawReplayCard(g, {
+      title: `Scontro Diretto · prova ${this.prova}`,
+      view: this.replayPass === 0 ? `alle spalle di ${this.pilots[this.replayHero].rione.name}` : "dall'alto",
+      footer,
+      progress: this.replayPass === 0 ? 0.6 * Math.min(1, (pb.t - this.replayFrom) / span) : 0.6 + 0.4 * Math.min(1, (pb.t - this.replayHit + 0.45) / Math.max(0.01, this.replayTo - this.replayHit + 0.45)),
+      slow: this.replaySpeed(pb.t) < 0.2,
+      t: this.replayT,
+    });
   }
 
   private toPause(): void {
@@ -1047,7 +1249,8 @@ export class DuelScene implements Scene {
   // ------------------------------------------------------------------ comandi da mouse / tastiera
 
   down(x: number, y: number): void {
-    if (this.phase === 'pause') pressButtons(this.buttons, x, y);
+    if (this.phase === 'replay') this.endReplay();
+    else if (this.phase === 'pause') pressButtons(this.buttons, x, y);
     else if (!this.ready && !daTastiera(x)) pressButtons([this.autoBtn], x, y);
     // in gara Spazio e Invio sono i tasti dei due giocatori: li legge keyboardActions
   }
@@ -1057,6 +1260,10 @@ export class DuelScene implements Scene {
   // ------------------------------------------------------------------ disegno
 
   draw(g: CanvasRenderingContext2D): void {
+    if (this.phase === 'replay') {
+      this.drawReplay(g);
+      return;
+    }
     for (const p of this.pilots) {
       const x0 = p.side * HW;
       g.save();

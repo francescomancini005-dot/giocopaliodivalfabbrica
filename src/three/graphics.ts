@@ -194,19 +194,20 @@ type PbrOpts = {
   color?: THREE.ColorRepresentation;
   normal?: number;
   /** Solo sabbia: la pista (rettilinei lunghi 2·mezzo, raggio della corsia) lungo cui la sabbia è battuta e piena di impronte. */
-  usura?: { mezzo: number; raggio: number };
+  usura?: { mezzo: number; raggio: number; staccionata?: number };
 };
 
 /**
  * Variazione di colore su grande scala (rumore calcolato dalla posizione nel mondo): toglie l'effetto
  * "piastrella ripetuta" a prato e sabbia. freq in 1/metri, amp = quanto scurisce/schiarisce, tint = colore delle chiazze.
  */
-function addMacroVariation(m: THREE.Material, freq: number, amp: number, tint: [number, number, number], usura?: { mezzo: number; raggio: number }): void {
+function addMacroVariation(m: THREE.Material, freq: number, amp: number, tint: [number, number, number], usura?: { mezzo: number; raggio: number; staccionata?: number }): void {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uMacro = { value: new THREE.Vector3(freq, amp, 0) };
     sh.uniforms.uMacroTint = { value: new THREE.Vector3(...tint) };
     sh.uniforms.uCielo = LUCE_CIELO;
     sh.uniforms.uPista = { value: new THREE.Vector3(usura?.mezzo ?? 0, usura?.raggio ?? 0, usura ? 1 : 0) };
+    sh.uniforms.uStacc = { value: (usura?.staccionata ?? 0) - (usura?.raggio ?? 0) };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vMacroW;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvMacroW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -214,7 +215,7 @@ function addMacroVariation(m: THREE.Material, freq: number, amp: number, tint: [
       .replace(
         '#include <common>',
         `#include <common>
-        varying vec3 vMacroW; uniform vec3 uMacro; uniform vec3 uMacroTint; uniform vec3 uCielo; uniform vec3 uPista;
+        varying vec3 vMacroW; uniform vec3 uMacro; uniform vec3 uMacroTint; uniform vec3 uCielo; uniform vec3 uPista; uniform float uStacc; float vPiede = 0.0;
         float mHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float mNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(mHash(i), mHash(i + vec2(1, 0)), f.x), mix(mHash(i + vec2(0, 1)), mHash(i + vec2(1, 1)), f.x), f.y); }`,
@@ -240,12 +241,16 @@ function addMacroVariation(m: THREE.Material, freq: number, amp: number, tint: [
             float impronta = step(1.0 - solco * 0.85, caso) * smoothstep(0.3, 0.12, length((cf - off * 0.5) * vec2(1.0, 1.35)));
             diffuseColor.rgb *= 1.0 - solco * 0.13 - impronta * 0.16;
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.0, 0.95, 0.9), solco * 0.5); // un filo più umida
+            // ai piedi della staccionata esterna la sabbia è in ombra e un po' ammucchiata (più scura)
+            if (uStacc > 0.0) vPiede = exp(-pow((uStacc - d) / 0.9, 2.0));
           } }`,
       )
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
-        reflectedLight.indirectDiffuse += uCielo * BRDF_Lambert(diffuseColor.rgb);`,
+        reflectedLight.indirectDiffuse += uCielo * BRDF_Lambert(diffuseColor.rgb);
+        reflectedLight.indirectDiffuse *= 1.0 - vPiede * 0.45;
+        reflectedLight.directDiffuse *= 1.0 - vPiede * 0.12;`,
       );
   };
   m.customProgramCacheKey = () => `macro-${freq}-${amp}-${usura ? 'pista' : ''}`;
@@ -315,8 +320,9 @@ const finale = () =>
     #include <tonemapping_pars_fragment>
     #include <colorspace_pars_fragment>
     const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+    ${SANO}
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + time) * 43758.5453); }
-    vec3 leggi(vec2 p){ return sRGBTransferOETF(vec4(ACESFilmicToneMapping(texture2D(tDiffuse, p).rgb), 1.0)).rgb; }
+    vec3 leggi(vec2 p){ return sRGBTransferOETF(vec4(ACESFilmicToneMapping(sano(texture2D(tDiffuse, p).rgb)), 1.0)).rgb; }
     void main(){
       vec3 m = leggi(vUv);
       vec3 no = leggi(vUv + vec2(-0.5, 0.5) * texel * 1.5), ne = leggi(vUv + vec2(0.5, 0.5) * texel * 1.5);
@@ -347,19 +353,29 @@ const finale = () =>
     }`,
   });
 
+/**
+ * Preso dal Palio de Bastioli. Un punto calcolato male (non un numero, o infinito) su certe schede video si allarga:
+ * bagliore e scia lo mescolano ai vicini e lo schermo diventa nero per un attimo. Ogni effetto legge i colori passando
+ * di qui. Il confronto è scritto così apposta: con un valore che non è un numero è sempre falso.
+ */
+const SANO = `
+    float sano(float x){ return x > 0.0 ? min(x, 64.0) : 0.0; }
+    vec3 sano(vec3 c){ return vec3(sano(c.r), sano(c.g), sano(c.b)); }`;
+
 /** Scia di velocità: sfocatura radiale verso il centro, più forte ai bordi (solo a galoppo pieno). */
 const SpeedShader = {
   uniforms: { tDiffuse: { value: null }, amount: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float amount; varying vec2 vUv;
+    ${SANO}
     void main(){
       vec2 dir = vUv - vec2(0.5, 0.45);
       float edge = smoothstep(0.12, 0.6, length(dir));
       vec4 acc = vec4(0.0);
       for (int i = 0; i < 6; i++) {
         float k = float(i) / 5.0;
-        acc += texture2D(tDiffuse, vUv - dir * k * amount * edge);
+        acc += vec4(sano(texture2D(tDiffuse, vUv - dir * k * amount * edge).rgb), 1.0);
       }
       gl_FragColor = acc / 6.0;
     }`,
@@ -396,6 +412,13 @@ export class PostFX {
     // bagliore solo sulle parti molto luminose (fari, metallo)
     if (opts.bloom > 0) {
       this.bagliore = new UnrealBloomPass(new THREE.Vector2(w, h), opts.bloom, 0.4, 0.96);
+      const luci = this.bagliore.materialHighPassFilter;
+      const prima = luci.fragmentShader;
+      luci.fragmentShader = luci.fragmentShader
+        .replace('void main() {', `${SANO}\nvoid main() {`)
+        .replace('vec4 texel = texture2D( tDiffuse, vUv );', 'vec4 texel = vec4( sano( texture2D( tDiffuse, vUv ).rgb ), 1.0 );');
+      // se una versione nuova di Three.js cambia questo shader, la protezione non entra: meglio saperlo
+      if (import.meta.env.DEV && (luci.fragmentShader === prima || !luci.fragmentShader.includes('sano( texture2D'))) console.warn('Protezione del bagliore non applicata');
       c.addPass(this.bagliore);
     }
     // sfocatura dello sfondo: solo nel rallentatore

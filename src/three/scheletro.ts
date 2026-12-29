@@ -1,4 +1,4 @@
-// (Copiato senza modifiche dal Palio de Bastioli.)
+// (Copiato dal Palio de Bastioli, con il pollice corretto: si chiude sulle altre dita.)
 // Muove le ossa di un modello secondo una Posa. Funziona con qualsiasi figura che abbia queste ossa, qualunque sia la sua
 // posizione di riposo: gli angoli si intendono sempre rispetto al corpo (x = sinistra, y = su, z = avanti), non all'osso.
 import * as THREE from 'three';
@@ -8,7 +8,7 @@ const RAD = Math.PI / 180;
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
 const LATI = ['l', 'r'] as const;
-const DITA = ['index', 'middle', 'ring', 'pinky', 'thumb'];
+const DITA = ['index', 'middle', 'ring', 'pinky'];
 
 interface Osso {
   o: THREE.Object3D;
@@ -73,10 +73,20 @@ export class Scheletro {
     const mano = dove(`hand_${l}`);
     const palmo = dove(`index_01_${l}`).sub(mano).cross(dove(`pinky_01_${l}`).sub(mano)).normalize();
     if (palmo.y > 0) palmo.negate(); // a riposo i palmi guardano in basso
+    // il pollice si chiude sulle altre dita: prima si accosta all'indice, poi si piega verso il mignolo
+    const verso = dove(`thumb_02_${l}`).sub(dove(`thumb_01_${l}`)).normalize();
+    const avanti = dove(`index_01_${l}`).sub(mano).normalize();
+    const traverso = dove(`pinky_01_${l}`).sub(dove(`index_01_${l}`)).normalize();
+    const mira = avanti.clone().multiplyScalar(0.72).addScaledVector(palmo, 0.62).normalize();
+    const accosta = new THREE.Quaternion().setFromUnitVectors(verso, mira);
+    const cerniera = mira.clone().cross(traverso).normalize().applyQuaternion(accosta.clone().invert());
+    [accosta, ...[38, 34].map((a) => new THREE.Quaternion().setFromAxisAngle(cerniera, a * RAD))].forEach((giro, i) => {
+      const b = this.ossa.get(`thumb_0${i + 1}_${l}`);
+      if (b) this.piega(b, giro);
+    });
     for (const d of DITA) {
       const asse = dove(`${d}_02_${l}`).sub(dove(`${d}_01_${l}`)).normalize().cross(palmo).normalize();
-      const gradi = d === 'thumb' ? [14, 30, 36] : [58, 82, 48];
-      gradi.forEach((a, i) => {
+      [58, 82, 48].forEach((a, i) => {
         const b = this.ossa.get(`${d}_0${i + 1}_${l}`);
         if (b) this.piega(b, new THREE.Quaternion().setFromAxisAngle(asse, a * RAD));
       });

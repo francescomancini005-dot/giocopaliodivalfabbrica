@@ -14,7 +14,9 @@ import { assets } from '../assets';
 import type { RioneId } from '../rules';
 import { Particelle, creaBandiere, creaFasci, type Bandiera } from './atmosfera';
 import { buildPaddock } from './paddock';
+import { creaStaff, personeVere, scegliDettagli as scegliPersone } from './persona';
 import { creaSpettatori, type Spettatore } from './spettatori';
+import { scegliDettagli } from './dettaglio';
 import { impostaLuceCielo, pbr, type TimeOfDay } from './graphics';
 import {
   bannerTexture,
@@ -126,6 +128,8 @@ export class World {
   /** Prima fila delle tribune e gente in piedi in curva: persone vere (vedi spettatori.ts). */
   private primaFila: Crowd | null = null;
   private inPiedi: Crowd | null = null;
+  /** Carabinieri, sicurezza e veterinario del paddock, persone vere (vedi persona.ts). */
+  private staff: { group: THREE.Group; aggiorna(dt: number): void } | null = null;
 
   /** Quante persone sulle tribune (1 = tutte): con lo schermo diviso se ne disegnano meno. */
   setCrowdDensity(k: number): void {
@@ -202,6 +206,8 @@ export class World {
   /** Distanza di messa a fuoco per la sfocatura al rallentatore (null = niente sfocatura). */
   focus: number | null = null;
   private sun!: THREE.DirectionalLight;
+  /** Di sera: controluce caldo (lampioni e luci del paese) dalla parte opposta ai fari, senza ombra. Di giorno è spento. */
+  private controluce!: THREE.DirectionalLight;
   private dustPoints: THREE.Points;
   private sarSpinV = 0;
   private mechSpinV = 0;
@@ -209,6 +215,12 @@ export class World {
 
   constructor() {
     const scene = this.scene;
+    // prima di ogni disegno, per la telecamera che disegna: cavallo completo o leggero (vicino/lontano)
+    // e persone a piedi: il modello completo solo ai più vicini a quella telecamera
+    scene.onBeforeRender = (_r, _s, camera) => {
+      scegliDettagli(camera);
+      scegliPersone(camera);
+    };
     this.buildSky();
     this.buildLights();
     this.buildGround();
@@ -290,6 +302,7 @@ export class World {
         }`,
     });
     const sky = new THREE.Mesh(geo, mat);
+    sky.renderOrder = 2; // il cielo si disegna solo dove non c'è altro davanti
     sky.name = 'sky'; // nascosto quando c'è la foto HDRI del cielo
     this.scene.add(sky);
     this.scene.fog = new THREE.Fog(0xd8e0e2, 260, 1500); // foschia del pomeriggio: le colline lontane sfumano
@@ -314,6 +327,12 @@ export class World {
     sun.shadow.normalBias = 0.03;
     this.scene.add(sun);
     this.scene.add(sun.target);
+    // disegna un bordo dorato su cavalli e figure; non fa ombra, quindi costa pochissimo (e di giorno è spento del tutto)
+    // intensità un po' sotto quella di Bastioli (1,1): qui i fari sono più deboli (1,75) e a 1,1 la sabbia diventava arancione
+    this.controluce = new THREE.DirectionalLight(0xffc48a, 0.9);
+    this.controluce.position.set(32, 22, -39); // verso il centro del campo, dal lato opposto ai fari della sera
+    this.controluce.visible = false;
+    this.scene.add(this.controluce);
   }
 
   private buildGround(): void {
@@ -330,7 +349,7 @@ export class World {
     const sandGeo = new THREE.ShapeGeometry(new THREE.Shape(outline));
     sandGeo.rotateX(-Math.PI / 2);
     // sabbia: texture PBR con i granelli in rilievo (UV in metri → ripetizione ogni 3 m)
-    const sandMat = pbr('sand', 1 / 3, { color: 0xfff2dc, normal: 1.9, usura: { mezzo: S / 2, raggio: R } }); // granelli e impronte più in rilievo
+    const sandMat = pbr('sand', 1 / 3, { color: 0xfff2dc, normal: 1.9, usura: { mezzo: S / 2, raggio: R, staccionata: RAIL_OUT } }); // granelli e impronte più in rilievo
     const sand = new THREE.Mesh(sandGeo, sandMat);
     sand.receiveShadow = true;
     this.scene.add(sand);
@@ -512,7 +531,7 @@ export class World {
   }
 
   /** Anelli di nuovo fermi al loro posto (nuova corsa). */
-  private resetRings(): void {
+  resetRings(): void {
     this.ringHang.forEach((h, i) => {
       h.amp = 0;
       const ring = this.rings[i];
@@ -726,7 +745,10 @@ export class World {
     // dietro la curva senza tribune (verso il bosco e il Chiascio) non c'è pubblico: c'è il paddock, con furgoni e camper
     // dei cavalli, carabinieri, ambulanza, box del veterinario e transenne
     const staff = buildPaddock(this.scene, S / 2, RAIL_OUT);
-    if (figure) {
+    if (personeVere()) {
+      this.staff = creaStaff(staff);
+      this.scene.add(this.staff.group);
+    } else if (figure) {
       const divise = { carabiniere: '#16213d', sicurezza: '#ff8a1c', veterinario: '#f4f4f2' } as const;
       this.inPiedi = creaSpettatori(staff.map((p) => ({ x: p.x, z: p.z, yaw: p.yaw, maglia: new THREE.Color(divise[p.ruolo]) })), seeds, this.crowdUniforms.uTime, { value: 0 });
       this.scene.add(this.inPiedi.group);
@@ -1061,10 +1083,11 @@ export class World {
       renderer.toneMappingExposure = 1.05;
     }
     for (const g of this.floodGlows) g.visible = night;
+    this.controluce.visible = night;
     // finestre del paese accese di sera
     sc.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.MeshLambertMaterial | undefined;
-      if (m && m.name === 'village-houses') m.emissive.set(night ? 0x3a2408 : 0x000000);
+      if (m && m.name === 'village-houses') m.emissive.set(night ? 0x8a5a20 : 0x000000); // si accende solo una finestra su tre: più luminose
     });
   }
 
@@ -1154,6 +1177,8 @@ export class World {
     this.crowdUniforms.uTime.value = this.t;
     this.particelle?.aggiorna();
     this.crowdUniforms.uCheer.value = this.cheer;
+    // persone a piedi: lo staff del paddock respira e si guarda attorno; il modello completo solo ai più vicini
+    this.staff?.aggiorna(dt);
     // polvere
     const arr = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
     let i = 0;

@@ -2,7 +2,7 @@
 // non hanno bordi sporchi, il pelo del cavallo ha il suo velo di luce radente.
 import * as THREE from 'three';
 import { seeded } from '../ui';
-import { MOBILE } from './graphics';
+import { LUCE_CIELO, MOBILE } from './graphics';
 
 /** Rilievo finissimo e casuale (normal map n×n), ripetuto: rompe i riflessi troppo lisci. */
 function grana(seme: number, n: number, forza: number, allunga = 1): THREE.DataTexture {
@@ -60,24 +60,33 @@ export function pelleVera(m: THREE.MeshStandardMaterial): void {
 
 /**
  * Capelli: ciocche ritagliate (niente trasparenza: nessun problema di ordine, costano meno) che prendono luce come la
- * calotta della testa, da qualunque lato le si guardi.
+ * calotta della testa, da qualunque lato le si guardi. Il materiale è opaco (Lambert, senza riflessi): con quello
+ * "fisico" i fari e il cielo disegnavano una calotta grigia attorno alla testa. Restituisce il materiale nuovo, già
+ * messo sulla mesh.
  */
-export function capelliVeri(mesh: THREE.Mesh, m: THREE.MeshStandardMaterial): void {
-  m.transparent = false;
-  m.depthWrite = true;
-  m.alphaTest = 0.42;
-  m.side = THREE.DoubleSide;
-  m.metalness = 0;
-  m.roughness = 0.7;
-  m.envMapIntensity = 0.1;
+export function capelliVeri(mesh: THREE.Mesh, orig: THREE.MeshStandardMaterial): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({
+    name: orig.name,
+    map: orig.map,
+    color: orig.color.clone(),
+    alphaTest: 0.42,
+    side: THREE.DoubleSide,
+  });
+  // due lati visibili, ma la normale non si ribalta sul retro: la ciocca vista da dietro ha la stessa luce di davanti
   m.onBeforeCompile = (s) => {
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/, ''));
   };
-  m.customProgramCacheKey = () => 'capelli';
+  m.customProgramCacheKey = () => 'capelli-opachi';
+  mesh.material = m;
   // le ombre fra una ciocca e l'altra sembrano macchie
   mesh.castShadow = false;
   mesh.receiveShadow = false;
-  const g = mesh.geometry;
+  capelliACalotta(mesh.geometry);
+  return m;
+}
+
+/** Normali dei capelli come se fossero una calotta attorno alla testa, mescolate al 30% con quelle vere. */
+export function capelliACalotta(g: THREE.BufferGeometry): void {
   if (g.userData.morbidi) return;
   g.userData.morbidi = true;
   g.computeBoundingBox();
@@ -185,22 +194,53 @@ export function texturaCrini(): THREE.CanvasTexture {
   return crini;
 }
 
-/** Il materiale dei crini: ritagliato (niente trasparenza), illuminato come una massa unica, con un filo di lucentezza. */
-export function materialeCrini(colore: THREE.ColorRepresentation): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({
+/**
+ * Il materiale dei crini: ritagliato (niente trasparenza), opaco e senza riflessi (Lambert). Con il materiale "fisico"
+ * il cielo si rifletteva sulle ciocche e in controluce la criniera diventava una calotta grigia, a scaglie chiare.
+ * Le due facce di ogni ciocca hanno la stessa normale (non si ribalta sul retro): da qualunque lato la si guardi,
+ * la ciocca è illuminata come la massa di crini a cui appartiene, senza strisce chiare e scure.
+ */
+export function materialeCrini(colore: THREE.ColorRepresentation): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({
     map: texturaCrini(),
     color: colore,
     alphaTest: 0.42,
     side: THREE.DoubleSide,
-    roughness: 0.68,
-    metalness: 0,
-    envMapIntensity: 0.12,
   });
   m.onBeforeCompile = (s) => {
-    s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/, ''));
+    // la luce del cielo: la foto a 360° illumina solo i materiali fisici, qui la si aggiunge a mano (come per sabbia e prato)
+    s.uniforms.uCielo = LUCE_CIELO;
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uCielo;')
+      .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/, ''))
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse += uCielo * BRDF_Lambert(diffuseColor.rgb);');
   };
-  m.customProgramCacheKey = () => 'crini';
+  m.customProgramCacheKey = () => 'crini-opachi';
   return m;
+}
+
+/** Quanto pesano le normali vere delle ciocche rispetto a quelle "a calotta" (il resto). */
+const MISCELA_CRINI = 0.3;
+
+/**
+ * Normali dei crini come se fossero una calotta attorno a un centro (il collo, la fronte): ogni punto guarda
+ * dalla parte opposta al centro. Si mescolano al 30% con quelle vere della ciocca (girate dalla stessa parte),
+ * così la massa resta morbida e tonda ma le ciocche non diventano tutte uguali. La geometria deve già avere le
+ * normali vere (computeVertexNormals).
+ */
+export function normaliACalotta(g: THREE.BufferGeometry, centro: THREE.Vector3): void {
+  const p = g.attributes.position;
+  const n = g.attributes.normal;
+  const v = new THREE.Vector3();
+  const w = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i).sub(centro).normalize();
+    w.fromBufferAttribute(n, i);
+    if (w.dot(v) < 0) w.negate();
+    v.lerp(w, MISCELA_CRINI).normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
+  }
+  n.needsUpdate = true;
 }
 
 /**
@@ -222,30 +262,38 @@ export function ciuffo(lung: number, w0: number, w1: number, piani = 3, piega = 
     parti.push(p);
   }
   const out = mergeTutte(parti);
-  // normali verso l'esterno del ciuffo (non quelle dei piani): si illumina come un fascio rotondo, mai a strisce
+  // normali a calotta allungata attorno all'asse del ciuffo: si illumina come un fascio rotondo, mai a strisce.
+  // Di lato guardano in fuori, verso la radice un po' in su e verso la punta un po' in giù (come i capelli attorno alla testa);
+  // poi si mescolano al 30% con quelle vere dei piani
   const pos = out.attributes.position;
-  const nor = new Float32Array(pos.count * 3);
+  const nor = out.attributes.normal;
+  const v = new THREE.Vector3();
+  const w = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i) - piega * (pos.getY(i) / lung) ** 2;
-    const l = Math.hypot(x, z) || 1;
-    nor.set([x / l, 0.15, z / l], i * 3);
+    const t = pos.getY(i) / lung;
+    const r = Math.max(0.01, (w0 + (w1 - w0) * t) / 2);
+    v.set(pos.getX(i) / r, 0.6 * (t - 0.5), (pos.getZ(i) - piega * t * t) / r).normalize();
+    w.fromBufferAttribute(nor, i);
+    if (w.dot(v) < 0) w.negate();
+    v.lerp(w, MISCELA_CRINI).normalize();
+    nor.setXYZ(i, v.x, v.y, v.z);
   }
-  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  out.normalizeNormals();
   return out;
 }
 
 function mergeTutte(gs: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const pos: number[] = [];
+  const nor: number[] = [];
   const uv: number[] = [];
   const idx: number[] = [];
   let base = 0;
   for (const g of gs) {
     const p = g.attributes.position;
+    const n = g.attributes.normal;
     const u = g.attributes.uv;
     for (let i = 0; i < p.count; i++) {
       pos.push(p.getX(i), p.getY(i), p.getZ(i));
+      nor.push(n.getX(i), n.getY(i), n.getZ(i));
       uv.push(u.getX(i), u.getY(i));
     }
     const ix = g.index!;
@@ -254,6 +302,7 @@ function mergeTutte(gs: THREE.BufferGeometry[]): THREE.BufferGeometry {
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   out.setIndex(idx);
   return out;

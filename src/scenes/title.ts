@@ -16,6 +16,7 @@ import { RunScene } from './run';
 import { QUALITIES, takeNotice } from '../three/graphics';
 import { DIFF, DIFFICULTIES, getDifficulty, setDifficulty } from '../difficulty';
 import { PadTestScene } from './padtest';
+import { REPLAY_PREFS, getReplayPref, setReplayPref } from '../replay';
 import { PlayersScene, type StartFn } from './players';
 import { acquireRider, pooledRiders, releaseRider } from '../three/rider';
 import { acquirePerson, releasePerson, type Role } from '../three/people';
@@ -147,10 +148,17 @@ export class TitleScene implements Scene {
         },
       },
       {
+        x: 0, y: 22, w: 0, h: 30, label: this.replayLabel(),
+        onClick: () => {
+          setReplayPref(REPLAY_PREFS[(REPLAY_PREFS.indexOf(getReplayPref()) + 1) % REPLAY_PREFS.length]);
+          this.opzioni[3].label = this.replayLabel();
+        },
+      },
+      {
         x: 0, y: 22, w: 0, h: 30, label: this.playersLabel(),
         onClick: () => {
           this.game.player2 = this.game.player2 ? null : RIONE_IDS.find((r) => r !== this.selected)!;
-          this.opzioni[3].label = this.playersLabel();
+          this.opzioni[4].label = this.playersLabel();
         },
       },
       // pagina di prova dei controller (solo sul computer)
@@ -180,7 +188,7 @@ export class TitleScene implements Scene {
   /** I pulsanti attivi adesso (si disegnano e si premono questi). */
   private visibleButtons(): Button[] {
     // sul telefono niente gioco in 2 e niente prova dei controller
-    const opz = input.touchUI ? this.opzioni.slice(0, 3) : this.opzioni;
+    const opz = input.touchUI ? this.opzioni.slice(0, 4) : this.opzioni;
     return [this.gioca, ...this.tessere, ...opz];
   }
 
@@ -198,6 +206,10 @@ export class TitleScene implements Scene {
     this.game.sfx.beep(true);
     const back = () => this.game.go(new TitleScene(this.game, this.selected));
     this.game.go(new PlayersScene(this.game, label, this.two, this.selected, this.game.player2, run, back));
+  }
+
+  private replayLabel(): string {
+    return `Replay: ${getReplayPref()}`;
   }
 
   private playersLabel(): string {
@@ -315,7 +327,7 @@ export class TitleScene implements Scene {
     text(g, 'GIOSTRA D’ITALIA · LA SFIDA DEI TRE RIONI', L, 66, 11, { color: COL.parchment, font: SANS, weight: '600', spacing: 3.5, shadow: true });
 
     // in alto a destra le impostazioni: pillole piccole
-    const opz = input.touchUI ? this.opzioni.slice(0, 3) : this.opzioni;
+    const opz = input.touchUI ? this.opzioni.slice(0, 4) : this.opzioni;
     let px = sx1 - 24;
     g.save();
     g.font = `600 14px ${SANS}`;

@@ -9,7 +9,8 @@ import { AimFeel, drawAimFeel } from '../aimfeel';
 import { CALM, drawWind, groundFactor, windDrift, type Conditions } from '../conditions';
 import { diff } from '../difficulty';
 import { Stamina, accelOf, horseOf, lapFactor, nervRate, type HorseStats } from '../horses';
-import { EV_RIVAL_THRUST, EV_THRUST, Playback, Recorder, lerp, type BaseFrame } from '../replay';
+import { EV_RIVAL_THRUST, EV_THRUST, Playback, Recorder, lerp, wantReplay, type BaseFrame } from '../replay';
+import { drawReplayCard } from '../replayui';
 import { drawAimLens } from '../aimlens';
 import { IMPACT_DUR, impactScale, impactView } from '../three/impactcam';
 import { EyeBlend, EyeCam, getAimView } from '../three/eyecam';
@@ -23,7 +24,7 @@ import { MOUSE_FOLLOW, MOUSE_WOBBLE, mouseTargetCm } from '../three/mouseaim';
 import { acquireRider, releaseRider, type Rider } from '../three/rider';
 import { acquirePerson, releasePerson, type FieldPerson } from '../three/people';
 import { RING_VIS } from '../three/world';
-import { COL, H, SANS, W, drawEdgeWarning, drawFlagCount, drawPenaltyPopup, hudBar, drawButton, drawShield, parchment, pressButtons, text, type Button, daTelecamera, fascia, pieno } from '../ui';
+import { COL, H, SANS, W, drawEdgeWarning, drawFlagCount, drawPenaltyPopup, hudBar, drawButton, drawShield, parchment, pressButtons, text, type Button, daTelecamera, pieno } from '../ui';
 import { EndScene } from './end';
 import { CagePath, cageFidget, fidgetPose, pushOutOfCages } from '../cage';
 
@@ -132,6 +133,9 @@ export class FinalScene implements Scene {
   private replaySaved: { t: number; d: number; o: number; v: number; latV: number; mx: number; mz: number; mh: number } | null = null;
   private replayDisks: boolean[] = [];
   private replayed = false;
+  /** Il replay si guarda da due punti: 0 alle spalle del mio cavaliere, 1 dall'alto sui dischetti. */
+  private replayPass = 0;
+  private replayHit = 0;
   private readonly cond: Conditions;
   // partenza a tempo
   private startHeld = false;
@@ -798,7 +802,7 @@ export class FinalScene implements Scene {
       this.placeRiders(gdt);
       this.record();
       if (this.phase === 'outcome' && this.phaseT > 2.5 && !this.aim) {
-        if (!this.replayed && this.isPhotoFinish()) this.startReplay();
+        if (!this.replayed && this.wantsReplay()) this.startReplay();
         else if (this.phaseT > 2.7) this.toPause();
       }
     }
@@ -1089,6 +1093,15 @@ export class FinalScene implements Scene {
     this.phaseT = 0;
   }
 
+  /** Replay della prova: quando qualcuno ha preso il dischetto (o al fotofinish). */
+  private wantsReplay(): boolean {
+    if (!this.outcome || this.dq) return false;
+    const decided = this.outcome.winner !== null;
+    if (!decided && !this.isPhotoFinish()) return false;
+    const decisive = decided && (this.wins[this.outcome.winner!] ?? 0) >= 2;
+    return wantReplay(this.isPhotoFinish() || decisive);
+  }
+
   /** Fotofinish: i due colpi a meno di 0,35 s l'uno dall'altro. */
   private isPhotoFinish(): boolean {
     return this.myHitAt !== null && this.aiHits && Math.abs(this.myHitAt - this.aiArrive) < 0.35;
@@ -1123,14 +1136,16 @@ export class FinalScene implements Scene {
   private startReplay(): void {
     this.replayed = true;
     const pb = new Playback(this.rec.frames);
-    // si parte poco prima che le lance arrivino ai dischetti
+    // i due colpi: il replay si stringe attorno a loro
     const tMe = pb.timeOf(EV_THRUST);
     const tRv = pb.timeOf(EV_RIVAL_THRUST);
     const times = [tMe, tRv].filter((x) => x >= 0);
     const first = times.length ? Math.min(...times) : pb.total - 0.6;
     const last = times.length ? Math.max(...times) : pb.total;
-    this.replayFrom = Math.max(0, first - 0.45);
-    this.replayTo = Math.min(pb.total, last + 0.3);
+    this.replayHit = first;
+    this.replayFrom = Math.max(0, first - 2.4);
+    this.replayTo = Math.min(pb.total, last + 0.5);
+    this.replayPass = 0;
     pb.seek(this.replayFrom);
     this.replay = pb;
     this.replayT = 0;
@@ -1141,11 +1156,26 @@ export class FinalScene implements Scene {
     this.camInit = false;
   }
 
+  /** Velocità: normale nella rincorsa, rallentatore spinto attorno ai colpi. */
+  private replaySpeed(t: number): number {
+    if (this.replayPass === 1) return 0.12;
+    if (t < this.replayHit - 0.35) return 1;
+    return 0.14;
+  }
+
   private updateReplay(dt: number): void {
     const pb = this.replay!;
     this.replayT += dt;
-    const step = dt * 0.12;
-    const ev = this.replayT < 0.6 ? 0 : pb.advance(step);
+    // finito il primo passaggio si rivede il colpo dall'alto
+    if (this.replayPass === 0 && pb.t >= this.replayTo) {
+      this.replayPass = 1;
+      pb.seek(Math.max(this.replayFrom, this.replayHit - 0.45));
+      this.game.world.finalDisks.forEach((d) => (d.visible = true));
+      this.camInit = false;
+    }
+    const hold = this.replayT < 0.4;
+    const step = hold ? 0 : dt * this.replaySpeed(pb.t);
+    const ev = pb.advance(step);
     const { a, b, f } = pb.sample();
     this.t = lerp(a.t, b.t, f);
     this.mx = lerp(a.mx, b.mx, f);
@@ -1156,23 +1186,46 @@ export class FinalScene implements Scene {
     this.o = lerp(a.o, b.o, f);
     this.v = lerp(a.v, b.v, f);
     this.latV = lerp(a.latV, b.latV, f);
-    if (ev & EV_THRUST) this.meRider.thrust();
+    if (ev & EV_THRUST) {
+      this.meRider.thrust();
+      this.game.sfx.hit();
+    }
     if (ev & EV_RIVAL_THRUST) this.rivalRider.thrust();
     const tip = a.tip && b.tip ? a.tip.clone().lerp(b.tip, f) : b.tip;
     this.meRider.aimLanceAt(tip);
-    this.placeRiders(this.replayT < 0.6 ? 0 : step);
-    // telecamera dall'alto sulla staccionata centrale, dove ci sono i due dischetti
+    this.placeRiders(step);
     const cam = this.game.world.camera;
-    const nx = -Math.sin(DIAG);
-    const nz = Math.cos(DIAG);
-    // alta, sopra la staccionata, guardando lungo la diagonale: i due cavalieri ai due lati
-    cam.position.set(Math.cos(DIAG) * 7 + nx * 2.2, 6.5, Math.sin(DIAG) * 7 + nz * 2.2);
-    cam.lookAt(-Math.cos(DIAG) * 1.5, 1.2, -Math.sin(DIAG) * 1.5);
-    cam.fov = 46;
+    const pos = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    let fov = 46;
+    if (this.replayPass === 0) {
+      // alle spalle di chi ha preso il dischetto (io, oppure il rivale), un po' alta e di lato
+      const rivalWon = this.outcome?.winner === this.rival.id;
+      const q = rivalWon ? finalPoint(this.aiD(), 0, true) : { x: this.mx, z: this.mz, h: this.mh };
+      const fx = Math.cos(q.h);
+      const fz = Math.sin(q.h);
+      const side = rivalWon ? -1 : 1;
+      pos.set(q.x - fx * 5.5 + fz * 1.6 * side, 3.0, q.z - fz * 5.5 - fx * 1.6 * side);
+      look.set(q.x + fx * 6, 1.4, q.z + fz * 6);
+      fov = 50;
+    } else {
+      // dall'alto sulla staccionata centrale, dove ci sono i due dischetti: i due cavalieri ai due lati
+      const nx = -Math.sin(DIAG);
+      const nz = Math.cos(DIAG);
+      pos.set(Math.cos(DIAG) * 7 + nx * 2.2, 6.5, Math.sin(DIAG) * 7 + nz * 2.2);
+      look.set(-Math.cos(DIAG) * 1.5, 1.2, -Math.sin(DIAG) * 1.5);
+    }
+    const k = this.camInit ? 1 - Math.exp(-dt * 6) : 1;
+    this.camInit = true;
+    this.camPos.lerp(pos, k);
+    this.camLook.lerp(look, k);
+    cam.position.copy(this.camPos);
+    cam.lookAt(this.camLook);
+    cam.fov = fov;
     cam.updateProjectionMatrix();
-    this.game.world.followShadow(0, 0);
+    this.game.world.followShadow(this.replayPass === 0 ? this.mx : 0, this.replayPass === 0 ? this.mz : 0);
     this.game.world.focus = null;
-    if (pb.t >= this.replayTo || pb.done) this.endReplay();
+    if (this.replayPass === 1 && (pb.t >= this.replayTo || pb.done)) this.endReplay();
   }
 
   private endReplay(): void {
@@ -1394,19 +1447,24 @@ export class FinalScene implements Scene {
   }
 
   private drawReplay(g: CanvasRenderingContext2D): void {
-    g.fillStyle = '#000';
-    fascia(g, 0, 44);
-    g.fillRect(0, H - 44, W, 44);
-    g.fillStyle = Math.sin(this.replayT * 6) > 0 ? '#e53935' : '#7a1010';
-    g.beginPath();
-    g.arc(30, 22, 8, 0, Math.PI * 2);
-    g.fill();
-    text(g, 'FOTOFINISH · al rallentatore', 48, 29, 20, { color: '#fff', weight: 'bold', font: SANS });
-    const gap = Math.abs(this.myHitAt! - this.aiArrive);
-    const first = this.myHitAt! < this.aiArrive ? this.me : this.rival;
-    const msg = gap <= TIE_WINDOW ? `Colpi insieme (${gap.toFixed(2)} s): 0 a 0` : `${first.name} prima di ${gap.toFixed(2).replace('.', ',')} s`;
-    text(g, msg, W / 2, H - 16, 20, { color: COL.gold, align: 'center', weight: 'bold', font: SANS });
-    text(g, input.touchUI ? 'Tocca per saltare' : 'Clic per saltare', W - 16, 29, 14, { color: '#cbb994', align: 'right', font: SANS });
+    const pb = this.replay!;
+    let footer: string | undefined;
+    if (pb.t >= this.replayHit) {
+      if (this.myHitAt !== null && this.aiHits) {
+        const gap = Math.abs(this.myHitAt - this.aiArrive);
+        const first = this.myHitAt < this.aiArrive ? this.me : this.rival;
+        footer = gap <= TIE_WINDOW ? `Colpi insieme (${gap.toFixed(2).replace('.', ',')} s): 0 a 0` : `${first.name} prima di ${gap.toFixed(2).replace('.', ',')} s`;
+      } else if (this.outcome?.winner) footer = `Prova a ${RIONI[this.outcome.winner].name}`;
+    }
+    const span = Math.max(0.01, this.replayTo - this.replayFrom);
+    drawReplayCard(g, {
+      title: this.isPhotoFinish() ? 'Fotofinish' : `Scontro Diretto · prova ${this.prova}`,
+      view: this.replayPass === 0 ? `alle spalle di ${this.outcome?.winner === this.rival.id ? this.rival.name : this.me.name}` : "dall'alto",
+      footer,
+      progress: this.replayPass === 0 ? Math.min(1, (pb.t - this.replayFrom) / span) * 0.6 : 0.6 + 0.4 * Math.min(1, (pb.t - (this.replayHit - 0.45)) / Math.max(0.01, this.replayTo - this.replayHit + 0.45)),
+      slow: this.replaySpeed(pb.t) < 0.2,
+      t: this.replayT,
+    });
   }
 
   private drawAim(g: CanvasRenderingContext2D, a: Aim): void {

@@ -9,13 +9,29 @@ import { horseOf } from '../horses';
 import type { RioneId } from '../rules';
 import type { Rione } from '../rioni';
 import { pbr } from './graphics';
-import { capelliVeri, ciuffo, mantelloVero, materialeCrini, ombraContatto, pelleVera } from './pelle';
+import { Scheletro } from './scheletro';
+import { capelliVeri, ciuffo, mantelloVero, materialeCrini, normaliACalotta, ombraContatto, pelleVera } from './pelle';
+import { registraDettaglio } from './dettaglio';
 import { buildHorseTack } from './tack';
 import { casaccaTexture, lanceTexture } from './textures';
 import { yawFor } from './world';
 
 export const HORSE_LENGTH = 2.5;
 const RIDER_HEIGHT = 1.75;
+/**
+ * Colore dei crini scuri (bai, morelli): un marrone quasi nero. Con il materiale opaco (senza riflessi del cielo) il
+ * vecchio 0x17110c diventava nero pieno e le ciocche non si distinguevano più.
+ */
+const CRINI_SCURI = 0x2a1d14;
+/**
+ * Oltre questa distanza dalla telecamera (metri, con l'inquadratura normale) si vede il cavallo leggero al posto di
+ * quello completo. Con una telecamera che stringe (zoom) la distanza conta di meno: il cavallo appare più grande.
+ */
+const DISTANZA_LONTANO = 26;
+/** L'inquadratura "normale" (60° in verticale; in corsa la telecamera ne ha 58-62): con questa la distanza vale com'è. */
+const TAN_FOV_NORMALE = Math.tan(THREE.MathUtils.degToRad(60 / 2));
+/** Il cavallo leggero da vicino: non disegna né colore né profondità, fa solo l'ombra (se fosse invisibile non la farebbe). */
+const SOLO_OMBRA = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 
 /** Quale cavallo usare: realistico (grafica Alta) o low-poly (grafica Leggera). */
 export const horseSettings = { realistic: true };
@@ -136,6 +152,8 @@ function stretch(mesh: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3, thick: nu
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
+const _dv1 = new THREE.Vector3(); // solo per la scelta vicino/lontano (avviene durante il disegno)
+const _dv2 = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 
@@ -181,6 +199,11 @@ export class Rider {
   private modello: THREE.Object3D | null = null;
   private corpoY = 0;
   private chestTail: [THREE.Bone, THREE.Bone] | null = null;
+  /** Pezzi del cavallo completo e del leggero, nello stesso ordine (vedi preparaLontano). */
+  private readonly cavVicino: THREE.SkinnedMesh[] = [];
+  private readonly cavLontano: THREE.SkinnedMesh[] = [];
+  private materialiLontano: THREE.Material[] = [];
+  private daVicino: boolean | null = null;
   private zoccoli: THREE.Bone[] = [];
   private terraRest = 0;
   private beccheggioMedio = NaN;
@@ -284,6 +307,7 @@ export class Rider {
       contatto.position.y = 0.025;
       this.root.add(contatto);
       this.tintCoat(model);
+      if (kind.realistic) this.preparaLontano(model);
       saddleY = info.height * (kind.realistic ? 0.62 : 0.7);
       if (kind.realistic) {
         // il modello non è centrato: la sella va a metà tra petto e attaccatura della coda
@@ -355,7 +379,7 @@ export class Rider {
   private buildManeAndTail(model: THREE.Object3D): void {
     model.updateMatrixWorld(true);
     // crini veri: ciuffi di peli su piani incrociati (prima erano lamine e cilindri pieni, da lontano sembravano plastica)
-    const hair = (this.maneMat = materialeCrini(0x17110c));
+    const hair = (this.maneMat = materialeCrini(CRINI_SCURI));
     const addAlong = (bone: THREE.Bone, next: THREE.Object3D | null, geo: (len: number) => THREE.BufferGeometry) => {
       const ws = bone.getWorldScale(new THREE.Vector3());
       const a = bone.getWorldPosition(new THREE.Vector3());
@@ -406,15 +430,17 @@ export class Rider {
         const a2 = a.clone().sub(ext);
         const b2 = b.clone().add(ext);
         const d = up.clone().multiplyScalar(1 - lean * 1.6).addScaledVector(side, lean).normalize();
-        const n = side.clone().multiplyScalar(0.75).addScaledVector(up, 0.45).normalize();
         const v = [a2, b2, b2.clone().addScaledVector(d, h), a2.clone().addScaledVector(d, h)];
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(v.flatMap((p) => [p.x, p.y, p.z]), 3));
         g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
-        g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 2, 3].flatMap(() => [n.x, n.y, n.z]), 3));
         g.setIndex([0, 1, 2, 0, 2, 3]);
+        g.computeVertexNormals();
         return g;
       };
+      // i crini come una calotta attorno al collo: il centro è dentro il collo, poco sotto la cresta
+      const calotta = (g: THREE.BufferGeometry, a: THREE.Vector3, b: THREE.Vector3, giu: number) =>
+        normaliACalotta(g, a.clone().lerp(b, 0.5).addScaledVector(up, -giu));
       // ciuffo sulla fronte, appena sotto le orecchie
       const fore = findBone(model, 'DEF-mane_base.06');
       if (fore && head) {
@@ -424,6 +450,8 @@ export class Rider {
         // ricade in avanti sulla fronte
         const pos = m.geometry.attributes.position as THREE.BufferAttribute;
         for (const i of [2, 3]) pos.setXYZ(i, pos.getX(i) + fwd.x * 0.1, f.y - 0.06, pos.getZ(i) + fwd.z * 0.1);
+        m.geometry.computeVertexNormals();
+        calotta(m.geometry, f, f, 0.12); // il centro è dentro la testa
         head.attach(m);
       }
       for (let i = 0; i < pts.length; i++) {
@@ -432,7 +460,9 @@ export class Rider {
         const b = pts[i + 1];
         const h = (0.17 + 0.05 * Math.sin((i / pts.length) * Math.PI)); // più lunga a metà collo
         for (const [hh, lean] of [[h, 0.85], [h * 0.45, 0.55]] as const) {
-          const m = new THREE.Mesh(card(a, b, hh, lean), hair);
+          const g = card(a, b, hh, lean);
+          calotta(g, a, b, 0.18);
+          const m = new THREE.Mesh(g, hair);
           m.castShadow = true;
           nearest(a.clone().lerp(b, 0.5)).attach(m); // senza genitore la striscia è già nelle coordinate del mondo
         }
@@ -440,6 +470,75 @@ export class Rider {
     }
   }
 
+
+  /**
+   * Il cavallo leggero (circa un ottavo dei triangoli), agganciato alle stesse ossa del completo: si anima una volta sola.
+   * Da vicino fa solo l'ombra al posto del completo; da lontano si vede lui, con gli stessi materiali (stesso mantello).
+   * Il file si prepara con tools/cavallo_lontano.mjs.
+   */
+  private preparaLontano(model: THREE.Object3D): void {
+    const file = assets.horseRealLontano;
+    if (!file) return;
+    const pezzi = (o: THREE.Object3D) => {
+      const out: THREE.SkinnedMesh[] = [];
+      o.traverse((m) => {
+        if ((m as THREE.SkinnedMesh).isSkinnedMesh) out.push(m as THREE.SkinnedMesh);
+      });
+      return out;
+    };
+    const vicino = pezzi(model);
+    const leggero = pezzi(file.scene);
+    // stessi pezzi, nello stesso ordine, con le stesse ossa; se no (file vecchio o rifatto male) resta il cavallo completo
+    const nome = (m: THREE.Mesh) => (m.material as THREE.Material).name;
+    const uguali =
+      vicino.length === leggero.length &&
+      vicino.every((v, i) => {
+        const a = v.skeleton.bones;
+        const b = leggero[i].skeleton.bones;
+        return nome(v) === nome(leggero[i]) && a.length === b.length && a.every((o, j) => o.name === b[j].name);
+      });
+    if (!uguali) {
+      console.warn('Cavallo leggero diverso da quello completo: non lo uso');
+      return;
+    }
+    vicino.forEach((v, i) => {
+      const l = new THREE.SkinnedMesh(leggero[i].geometry, v.material);
+      l.name = `${v.name}-leggero`;
+      l.position.copy(v.position);
+      l.quaternion.copy(v.quaternion);
+      l.scale.copy(v.scale);
+      v.parent!.add(l);
+      l.bind(v.skeleton, v.bindMatrix); // lo stesso scheletro del completo (e la stessa memoria per le ossa)
+      l.frustumCulled = false; // come il completo: il corpo animato esce dall'ingombro della posa ferma
+      l.castShadow = true;
+      l.receiveShadow = true;
+      v.castShadow = false; // l'ombra la fa sempre il leggero: a terra non si distingue
+      this.cavVicino.push(v);
+      this.cavLontano.push(l);
+    });
+    this.materialiLontano = vicino.map((v) => v.material as THREE.Material);
+    this.dettaglio(true);
+    registraDettaglio((camera) => this.scegliDettaglio(camera));
+  }
+
+  /** Prima di ogni disegno: completo o leggero secondo la distanza da questa telecamera. */
+  private scegliDettaglio(camera: THREE.Camera): void {
+    if (!this.root.parent) return; // non è in campo (riposto per la prossima corsa)
+    let d = camera.getWorldPosition(_dv1).distanceTo(this.root.getWorldPosition(_dv2));
+    const c = camera as THREE.PerspectiveCamera;
+    if (c.isPerspectiveCamera) d *= Math.tan(THREE.MathUtils.degToRad(c.fov / 2)) / c.zoom / TAN_FOV_NORMALE;
+    // un metro e mezzo di margine per parte: chi sta sul confine non salta da un modello all'altro a ogni passo
+    if (this.daVicino && d > DISTANZA_LONTANO + 1.5) this.dettaglio(false);
+    else if (!this.daVicino && d < DISTANZA_LONTANO - 1.5) this.dettaglio(true);
+  }
+
+  /** true = cavallo completo (il leggero fa solo l'ombra); false = si vede il leggero. */
+  private dettaglio(vicino: boolean): void {
+    if (this.daVicino === vicino) return;
+    this.daVicino = vicino;
+    for (const m of this.cavVicino) m.visible = vicino;
+    this.cavLontano.forEach((m, i) => (m.material = vicino ? SOLO_OMBRA : this.materialiLontano[i]));
+  }
 
   /** Due ossa della schiena del cavallo (davanti e dietro la sella): da qui si legge come si muove il dorso. */
   private findBack(): void {
@@ -687,7 +786,8 @@ export class Rider {
       } else if (n.includes('body')) {
         pelleVera(m);
       } else if (n.includes('short02')) {
-        capelliVeri(mesh, m);
+        capelliVeri(mesh, m); // mette sulla mesh un materiale opaco tutto suo
+        return;
       } else if (n.includes('eyebrow') || n.includes('eyelash')) {
         m.transparent = true;
         m.alphaTest = 0.35;
@@ -695,19 +795,31 @@ export class Rider {
       }
       mesh.material = m;
     });
-    // dita chiuse a pugno (una volta sola, sulla posa di base)
-    for (const sd of ['l', 'r']) {
-      for (const f of ['index', 'middle', 'ring', 'pinky', 'thumb']) {
-        for (let k = 1; k <= 3; k++) {
-          const b = findBone(h, `${f}_0${k}_${sd}`);
-          const next = findBone(h, `${f}_0${Math.min(3, k + 1)}_${sd}`);
-          if (!b) continue;
-          h.updateMatrixWorld(true);
-          const dir = k < 3 && next ? next.getWorldPosition(new THREE.Vector3()).sub(b.getWorldPosition(new THREE.Vector3())).normalize() : new THREE.Vector3(sd === 'l' ? 1 : -1, 0, 0);
-          // in posa a T i palmi guardano in basso: le dita si piegano verso il basso
-          const axis = dir.clone().cross(new THREE.Vector3(0, -1, 0)).normalize();
-          rotateWorld(b, new THREE.Quaternion().setFromAxisAngle(axis, f === 'thumb' ? 0.45 : 1.1));
+    // dita chiuse a pugno (una volta sola, sulla posa di base), con il pollice che si chiude sulle altre dita:
+    // lo fa lo scheletro preso dal Palio de Bastioli (stesse ossa). Se al modello mancasse qualche osso, pugno semplice.
+    try {
+      new Scheletro(h);
+    } catch {
+      for (const sd of ['l', 'r']) {
+        for (const f of ['index', 'middle', 'ring', 'pinky', 'thumb']) {
+          for (let k = 1; k <= 3; k++) {
+            const b = findBone(h, `${f}_0${k}_${sd}`);
+            const next = findBone(h, `${f}_0${Math.min(3, k + 1)}_${sd}`);
+            if (!b) continue;
+            h.updateMatrixWorld(true);
+            const dir = k < 3 && next ? next.getWorldPosition(new THREE.Vector3()).sub(b.getWorldPosition(new THREE.Vector3())).normalize() : new THREE.Vector3(sd === 'l' ? 1 : -1, 0, 0);
+            // in posa a T i palmi guardano in basso: le dita si piegano verso il basso
+            const axis = dir.clone().cross(new THREE.Vector3(0, -1, 0)).normalize();
+            rotateWorld(b, new THREE.Quaternion().setFromAxisAngle(axis, f === 'thumb' ? 0.45 : 1.1));
+          }
         }
+      }
+    }
+    // nocche dell'indice e del mignolo e punta del medio piegato: dicono dov'è il pugno (vedi pugno())
+    for (const [sd, S] of [['l', 'L'], ['r', 'R']] as const) {
+      for (const [k, n] of [['Index', 'index_01'], ['Pinky', 'pinky_01'], ['Middle', 'middle_03']] as const) {
+        const b = findBone(h, `${n}_${sd}`);
+        if (b) this.bones[`${k}.${S}`] = b;
       }
     }
     this.human = h;
@@ -991,7 +1103,7 @@ export class Rider {
   /** Materiali del mantello con il loro colore di partenza (per cambiare cavallo senza rifare il modello). */
   private coatMats: { mat: THREE.MeshStandardMaterial; base: THREE.Color }[] = [];
   /** Criniera e coda del cavallo realistico. */
-  private maneMat: THREE.MeshStandardMaterial | null = null;
+  private maneMat: THREE.MeshLambertMaterial | null = null;
 
   /** Prepara il mantello del cavallo: materiali propri, poi il colore del cavallo scelto. */
   private tintCoat(model: THREE.Object3D): void {
@@ -1014,7 +1126,7 @@ export class Rider {
     for (const { mat, base } of this.coatMats) mat.color.copy(base).multiply(t);
     // crini: neri per bai, morelli e isabella; nei sauri dello stesso colore del mantello, un po' più chiari
     const sauro = r > 1 && b < 0.8;
-    this.maneMat?.color.set(sauro ? new THREE.Color().setRGB(r * 0.42, g * 0.26, b * 0.16, THREE.SRGBColorSpace) : 0x17110c);
+    this.maneMat?.color.set(sauro ? new THREE.Color().setRGB(r * 0.42, g * 0.26, b * 0.16, THREE.SRGBColorSpace) : CRINI_SCURI);
   }
 
   /** Posizione nel mondo della punta della lancia. */
@@ -1264,14 +1376,16 @@ export class Rider {
   private readonly threaded: { m: THREE.Object3D; z: number; to: number; v: number; t: number; drop: number }[] = [];
 
   /** Anello preso: si infila sulla punta della lancia (r = raggio, per appoggiarlo sull'asta). */
-  threadRing(m: THREE.Object3D, r: number): void {
+  threadRing(m: THREE.Object3D, r: number, fermo = false): void {
     m.removeFromParent();
-    const z = LANCE[this.lanceKind].front - 0.02;
+    const to = 0.62 + this.threaded.length * 0.07;
+    const z = fermo ? to : LANCE[this.lanceKind].front - 0.02;
     m.position.set(0, 0, z);
     m.rotation.set(0, 0, 0);
     m.visible = true;
     this.lance.add(m);
-    this.threaded.push({ m, z, to: 0.62 + this.threaded.length * 0.07, v: 3.2, t: 0, drop: Math.max(0, r - 0.014) });
+    // fermo: già appoggiato vicino alla mano (rimesso dopo un replay)
+    this.threaded.push({ m, z, to, v: fermo ? 0.5 : 3.2, t: fermo ? 10 : 0, drop: Math.max(0, r - 0.014) });
   }
 
   /** Toglie gli anelli dalla lancia (nuova corsa). */
@@ -1443,7 +1557,24 @@ export class Rider {
     const ground = (s: number) => toWorld(-s * 0.28, 0.3, 0.5).lerp(handOnHead(s), sk);
     if (uR && lR && pR) {
       if (this.detached) twoBoneIK(uR, lR, pR, ground(1), toWorld(-0.6, 0.7, 0.35));
-      else twoBoneIK(uR, lR, pR, gripW, toWorld(-0.55, 0.3, -0.25));
+      else {
+        const pole = toWorld(-0.55, 0.3, -0.25);
+        twoBoneIK(uR, lR, pR, gripW, pole);
+        // l'asta passa proprio dentro il pugno: si gira il polso lungo l'asta, si misura quanto il pugno ne è lontano
+        // e si sposta la mano di altrettanto (due passate bastano)
+        if (this.real) {
+          const asta = this.lance.getWorldPosition(new THREE.Vector3());
+          const verso = new THREE.Vector3(0, 0, 1).applyQuaternion(this.lance.getWorldQuaternion(new THREE.Quaternion()));
+          for (let k = 0; k < 2; k++) {
+            this.giraPugno('R', verso);
+            const f = this.pugno('R');
+            if (!f) break;
+            const sullAsta = asta.clone().addScaledVector(verso, f.clone().sub(asta).dot(verso));
+            twoBoneIK(uR, lR, pR, pR.getWorldPosition(new THREE.Vector3()).add(sullAsta.sub(f)), pole);
+          }
+          this.giraPugno('R', verso);
+        }
+      }
     }
     const uL = this.bones['UpperArm.L'];
     const lL = this.bones['LowerArm.L'];
@@ -1457,8 +1588,27 @@ export class Rider {
       } else {
         const t = reins.lerp(up, c).lerp(new THREE.Vector3(0.02, 0.2, 0.28), this.reach * 0.8);
         twoBoneIK(uL, lL, pL, toWorld(t.x, t.y, t.z), toWorld(0.55, 0.3 + c * 0.6, -0.25));
+        // le redini entrano nel pugno dal lato del mignolo ed escono verso la bocca del cavallo
+        const f = this.real && this.horseHead ? this.pugno('L') : null;
+        if (f && c < 0.5) this.giraPugno('L', this.horseHead!.getWorldPosition(new THREE.Vector3()).sub(f).normalize(), 0.8);
       }
     }
+  }
+
+  /** Dov'è il pugno nel mondo: fra le nocche, verso la punta del medio piegato. null se al modello mancano le dita. */
+  private pugno(lato: 'L' | 'R'): THREE.Vector3 | null {
+    const [i, p, m, w] = ['Index', 'Pinky', 'Middle', 'Palm'].map((k) => this.bones[`${k}.${lato}`]);
+    if (!i || !p || !m || !w) return null;
+    const v = i.getWorldPosition(new THREE.Vector3()).add(p.getWorldPosition(_v1)).multiplyScalar(0.5);
+    return v.lerp(m.getWorldPosition(_v1), 0.45).lerp(w.getWorldPosition(_v1), 0.12);
+  }
+
+  /** Gira il polso perché ciò che la mano stringe (asta o redini) attraversi il pugno lungo "verso", dal mignolo all'indice. */
+  private giraPugno(lato: 'L' | 'R', verso: THREE.Vector3, peso = 1): void {
+    const [i, p, w] = ['Index', 'Pinky', 'Palm'].map((k) => this.bones[`${k}.${lato}`]);
+    if (!i || !p || !w) return;
+    const asse = i.getWorldPosition(new THREE.Vector3()).sub(p.getWorldPosition(_v1)).normalize();
+    rotateWorld(w, new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(asse, verso), peso));
   }
 
   /** Staffe sotto i piedi e redini tra la bocca del cavallo e la mano sinistra. */
@@ -1477,7 +1627,9 @@ export class Rider {
     if (this.horseHead) {
       const mouth = toRoot(this.horseHead.localToWorld(new THREE.Vector3(0, 0, 0)));
       const palm = this.bones['Palm.L'];
-      const hand = palm ? toRoot(palm.getWorldPosition(new THREE.Vector3())) : new THREE.Vector3(0.1, this.height + 0.4, 0.4);
+      // le redini finiscono dentro il pugno (non al polso)
+      const pugno = this.pugno('L');
+      const hand = pugno ? toRoot(pugno) : palm ? toRoot(palm.getWorldPosition(new THREE.Vector3())) : new THREE.Vector3(0.1, this.height + 0.4, 0.4);
       this.reins.forEach((rein, i) => {
         const side = i === 0 ? 1 : -1;
         stretch(rein, mouth.clone().add(new THREE.Vector3(side * 0.08, -0.12, 0.12)), hand, 0.008);

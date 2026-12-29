@@ -7,7 +7,8 @@ import { diff } from '../difficulty';
 import { drawSaracinoDisk } from '../diskdraw';
 import type { Game, Scene } from '../game';
 import { Stamina, accelOf, horseBars, horseOf, type HorseStats } from '../horses';
-import { EV_CHEER, EV_HIT, EV_THRUST, Playback, Recorder, lerp, type BaseFrame } from '../replay';
+import { EV_CHEER, EV_HIT, EV_RING, EV_THRUST, Playback, Recorder, lerp, wantReplay, type BaseFrame } from '../replay';
+import { drawReplayCard } from '../replayui';
 import { hint } from '../gamepad';
 import { drawTouchControls, input, isShotTap, readControls } from '../input';
 import { RIONI, type Rione } from '../rioni';
@@ -30,7 +31,7 @@ import { drawAimLens } from '../aimlens';
 import { IMPACT_DUR, impactScale, impactView } from '../three/impactcam';
 import { EyeBlend, EyeCam, getAimView } from '../three/eyecam';
 import { RING_OFFSET, RING_VIS, SAR_DISK_OFFSET, SAR_DISK_VIS, trackPos } from '../three/world';
-import { COL, H, SANS, W, drawEdgeWarning, drawFlagCount, drawPenaltyPopup, hudBar, drawButton, drawShield, parchment, pressButtons, text, type Button, daTelecamera, fascia, pieno } from '../ui';
+import { COL, H, SANS, W, drawEdgeWarning, drawFlagCount, drawPenaltyPopup, hudBar, drawButton, drawShield, parchment, pressButtons, text, type Button, daTelecamera, pieno } from '../ui';
 
 // valori del cavallo "medio": ogni rione li moltiplica per le caratteristiche del suo cavallo
 const VMAX = 13.4; // due giri perfetti a tutto gas ≈ 34,5 s; una buona corsa vera 35–36 s (al Palio di solito 37)
@@ -104,6 +105,19 @@ interface Frame extends BaseFrame {
   latV: number;
   v: number;
   tip: THREE.Vector3 | null;
+  /** Anello toccato in questo fotogramma: indice, 0 preso / 1 caduto / 2 dondola, ampiezza, direzione. */
+  ring?: [number, number, number, number, number];
+}
+
+/** Un momento da rivedere: il colpo e il tratto attorno (tempi di gioco della registrazione). */
+interface Clip {
+  kind: 'ring' | 'saracino';
+  ring: number;
+  hit: number;
+  from: number;
+  to: number;
+  /** Quante angolazioni: 2 o 3. */
+  passes: number;
 }
 
 interface Msg {
@@ -174,9 +188,16 @@ export class RunScene implements Scene {
   private sarHitWorld: THREE.Vector3 | null = null;
   private replay: Playback<Frame> | null = null;
   private replayT = 0;
-  /** Il colpo si rivede da tre angolazioni: 0 di lato, 1 dal bersaglio, 2 dall'alto. */
+  /** Il colpo si rivede da più angolazioni: 0 dalla tribuna, 1 dal bersaglio, 2 dall'alto. */
   private replayPass = 0;
   private replayHit = 0;
+  private clips: Clip[] = [];
+  private clipIdx = 0;
+  private clipT = 0; // secondi passati nel momento attuale (grafica)
+  /** Dopo il traguardo c'è un replay da mostrare. */
+  private replayWanted = false;
+  private pendingRing: Frame['ring'] | null = null;
+  private pendingReach = 0; // il colpo si vede nel replay quando la lancia arriva qui (metri di corsa)
   private replaySaved: { d: number; o: number; v: number; latV: number; px: number; pz: number; hd: number } | null = null;
   private doneT = 0;
   private replayed = false;
@@ -440,7 +461,7 @@ export class RunScene implements Scene {
       this.v = Math.max(0, this.v - 5 * dt);
       this.advance(dt, false);
       // dopo il traguardo: replay del colpo al Saracino
-      if (this.phase === 'done' && !this.replayed && !this.fallen && this.doneT > 1.4 && this.rec.frames.length > 10 && this.sarHit) this.startReplay();
+      if (this.phase === 'done' && this.replayWanted && !this.replayed && this.doneT > 1.4) this.startReplay();
     }
     this.record(dt);
     if (this.finishTime === null && this.d >= this.totalDist) {
@@ -866,6 +887,13 @@ export class RunScene implements Scene {
       points = a.hit ? spec.points : 0;
       const fx = Math.cos(this.hd);
       const fz = Math.sin(this.hd);
+      if (!timeout) {
+        // per il replay: l'anello si rivede preso, cadere o dondolare quando la lancia ci arriva davvero
+        const amp = a.hit || rim ? 0 : Math.max(0.06, 0.22 - (dist - spec.diamCm / 2) * 0.02);
+        this.pendingRing = [a.target.ring, a.hit ? 0 : rim ? 1 : 2, amp, fx, fz];
+        this.pendingEv |= EV_THRUST | EV_RING | (a.hit ? EV_CHEER : 0);
+        this.pendingReach = a.target.d - 1.8;
+      }
       if (a.hit) {
         // preso: l'anello si infila sulla lancia e ci resta
         const taken = w.takeRing(a.target.ring);
@@ -889,6 +917,7 @@ export class RunScene implements Scene {
         this.sarHitWorld = this.tipWorld(a);
         if (points > 0) w.markSaracino(this.sarHitWorld);
         this.pendingEv |= EV_THRUST | (a.hit ? EV_HIT | EV_CHEER : 0);
+        this.pendingReach = a.target.d - 1.8;
       }
       if (a.hit) {
         w.spinSaracino();
@@ -924,6 +953,9 @@ export class RunScene implements Scene {
         ? { kind: 'anelli', rings: [...this.rings], time, flags: this.flagsHit, dq }
         : { kind: 'saracino', points: this.sarPoints, time, flags: this.flagsHit, dq, ...(this.sarHit && !dq ? { hit: this.sarHit } : {}) };
     this.game.sfx.drumroll();
+    this.clips = this.planClips();
+    const special = this.kind === 'anelli' ? this.rings.every(Boolean) : this.sarPoints >= 40;
+    this.replayWanted = !dq && !this.fallen && this.clips.length > 0 && wantReplay(special);
     const r = this.result;
     this.autoT = 0;
     this.buttons = [{
@@ -935,18 +967,15 @@ export class RunScene implements Scene {
     }];
   }
 
-  /** Registra il passaggio al Saracino per il replay. */
+  /** Registra tutta la tornata (dal via al traguardo) per il replay: pochi numeri a fotogramma. */
   private record(_dt: number): void {
-    if (this.kind !== 'saracino' || this.phase === 'done') return;
-    const t = this.targets[0];
-    if (!this.rec.on && this.rec.frames.length === 0 && this.d >= t.d - AIM_WINDOW - 14) this.rec.on = true;
-    if (this.rec.on && this.d > t.d + 16) this.rec.on = false;
-    if (!this.rec.on) return;
+    const on = !this.preStart && (this.phase === 'run' || this.phase === 'aim' || (this.phase === 'done' && this.doneT < 1.2));
+    this.rec.on = on;
+    if (!on) return;
     const a = this.aim;
-    // nel replay il colpo si vede quando la lancia arriva davvero al disco
-    const reached = this.d >= t.d - 1.8;
     if (a && !a.resolved) this.lastTip = this.tipWorld(a);
-    const held = this.pendingEv !== 0 && !reached;
+    // nel replay il colpo si vede quando la lancia arriva davvero al bersaglio
+    const held = this.pendingEv !== 0 && this.d < this.pendingReach && this.phase !== 'done';
     this.rec.push({
       flags: this.pendingFlags.length ? this.pendingFlags.splice(0) : undefined,
       px: this.px,
@@ -959,25 +988,104 @@ export class RunScene implements Scene {
       latV: this.latV,
       v: this.v,
       tip: (a && !a.resolved) || held ? this.lastTip : null,
+      ring: !held && this.pendingRing ? this.pendingRing : undefined,
     });
-    if (!held) this.pendingEv = 0;
+    if (!held) {
+      this.pendingEv = 0;
+      this.pendingRing = null;
+    }
   }
 
   private lastTip: THREE.Vector3 | null = null;
 
+  /** I momenti da rivedere: gli anelli presi (solo quelli, non i giri a vuoto) oppure il colpo al Saracino. */
+  private planClips(): Clip[] {
+    const fr = this.rec.frames;
+    if (fr.length < 10) return [];
+    const pb = new Playback(fr);
+    const out: Clip[] = [];
+    let t = 0;
+    for (const f of fr) {
+      t += f.dt;
+      if (this.kind === 'anelli' && f.ring && f.ring[1] === 0) out.push({ kind: 'ring', ring: f.ring[0], hit: t, from: Math.max(0, t - 2.3), to: Math.min(pb.total, t + 0.9), passes: 2 });
+      if (this.kind === 'saracino' && f.ev & EV_THRUST) out.push({ kind: 'saracino', ring: -1, hit: t, from: Math.max(0, t - 2.6), to: Math.min(pb.total, t + 1.5), passes: 3 });
+    }
+    // tre anelli su tre: l'ultimo si rivede anche dall'alto
+    if (this.kind === 'anelli' && out.length === 3) out[2].passes = 3;
+    return this.kind === 'saracino' ? out.slice(0, 1) : out;
+  }
+
+  /** Istante (nella registrazione) in cui ogni anello è stato preso; −1 se non preso. */
+  private ringTakes(): number[] {
+    const r = [-1, -1, -1];
+    let t = 0;
+    for (const f of this.rec.frames) {
+      t += f.dt;
+      if (f.ring && f.ring[1] === 0) r[f.ring[0]] = t;
+    }
+    return r;
+  }
+
+  /** Mette gli anelli come erano all'istante t: appesi quelli non ancora presi, sulla lancia gli altri. */
+  private ringsAt(t: number): void {
+    if (this.kind !== 'anelli') return;
+    const w = this.game.world;
+    w.resetRings();
+    this.rider.clearThreaded();
+    this.ringTakes().forEach((tt, i) => {
+      if (tt < 0 || tt > t) return;
+      const c = w.takeRing(i);
+      if (c) this.rider.threadRing(c.mesh, c.r, true);
+    });
+  }
+
+  private replaySaved2: { ringVis: boolean[] } | null = null;
+
   private startReplay(): void {
+    if (!this.clips.length) this.clips = this.planClips();
+    if (!this.clips.length) return;
     this.replayed = true;
     this.replay = new Playback(this.rec.frames);
-    this.replayHit = Math.max(0, this.replay.timeOf(EV_THRUST));
-    this.replayT = 0;
-    this.replayPass = 0;
     this.replaySaved = { d: this.d, o: this.o, v: this.v, latV: this.latV, px: this.px, pz: this.pz, hd: this.hd };
+    this.replaySaved2 = { ringVis: this.game.world.rings.map((r) => r.visible) };
     this.phase = 'replay';
-    this.game.world.resetSaracino();
-    this.game.world.showSaracinoMark(false);
-    // le bandierine abbattute in questo tratto tornano in piedi: nel replay si rivedono cadere
-    for (const f of this.rec.frames) for (const [i] of f.flags ?? []) this.game.world.flagStand('track', i);
+    this.replayT = 0;
+    this.game.world.highlight(null);
+    this.game.world.speedFx = 0;
+    // le bandierine abbattute nei tratti rivisti tornano in piedi: nel replay si rivedono cadere
+    for (const c of this.clips) for (const f of this.framesIn(c)) for (const [i] of f.flags ?? []) this.game.world.flagStand('track', i);
+    this.startClip(0);
+  }
+
+  /** Fotogrammi dentro un momento. */
+  private framesIn(c: Clip): Frame[] {
+    const out: Frame[] = [];
+    let t = 0;
+    for (const f of this.rec.frames) {
+      t += f.dt;
+      if (t >= c.from && t <= c.to) out.push(f);
+    }
+    return out;
+  }
+
+  private startClip(i: number): void {
+    this.clipIdx = i;
+    this.clipT = 0;
+    this.replayPass = 0;
+    const c = this.clips[i];
+    this.replayHit = c.hit;
+    this.replay!.seek(c.from);
+    this.prepareClipWorld(c.from);
     this.camInit = false;
+  }
+
+  private prepareClipWorld(t: number): void {
+    const w = this.game.world;
+    if (this.kind === 'saracino') {
+      w.resetSaracino();
+      w.showSaracinoMark(false);
+    }
+    this.ringsAt(t);
   }
 
   /** Velocità del replay: normale, poi rallentatore spinto sul colpo, poi metà velocità. */
@@ -989,17 +1097,31 @@ export class RunScene implements Scene {
 
   private updateReplay(dt: number): void {
     const pb = this.replay!;
+    const c = this.clips[this.clipIdx];
     this.replayT += dt;
+    this.clipT += dt;
     // dopo il colpo si torna un attimo indietro e lo si rivede da un'altra angolazione
-    if (this.replayPass < 2 && pb.t >= this.replayHit + 0.4) {
+    if (this.replayPass < c.passes - 1 && pb.t >= this.replayHit + 0.4) {
       this.replayPass++;
-      pb.seek(this.replayHit - (this.replayPass === 1 ? 0.8 : 0.6));
-      this.game.world.resetSaracino();
-      this.game.world.showSaracinoMark(false);
+      const back = this.replayHit - (this.replayPass === 1 ? 0.8 : 0.6);
+      pb.seek(back);
+      this.prepareClipWorld(back);
       this.camInit = false;
     }
     const ev = pb.advance(dt * this.replaySpeed(pb.t));
-    if (this.replayPass === 0) for (const f of pb.crossed) for (const [i, dx, dz] of f.flags ?? []) this.game.world.flagKnock('track', i, dx, dz);
+    const w = this.game.world;
+    for (const f of pb.crossed) {
+      if (this.replayPass === 0) for (const [i, dx, dz] of f.flags ?? []) w.flagKnock('track', i, dx, dz);
+      if (f.ring) {
+        const [ri, kind, amp, fx, fz] = f.ring;
+        if (kind === 0) {
+          const t = w.takeRing(ri);
+          if (t) this.rider.threadRing(t.mesh, t.r);
+          if (ri === c.ring) this.game.sfx.hit();
+        } else if (kind === 1) w.rings[ri].visible = false;
+        else w.swingRing(ri, fx, fz, amp);
+      }
+    }
     const { a, b, f } = pb.sample();
     this.d = lerp(a.d, b.d, f);
     this.o = lerp(a.o, b.o, f);
@@ -1010,15 +1132,24 @@ export class RunScene implements Scene {
     this.yawRate = 0;
     if (ev & EV_THRUST) {
       this.rider.thrust();
-      this.game.world.showSaracinoMark(true);
+      if (this.kind === 'saracino') w.showSaracinoMark(true);
     }
-    if (ev & EV_HIT) this.game.world.spinSaracino();
-    if (ev & EV_CHEER) this.rider.cheer();
+    if (ev & EV_HIT) {
+      w.spinSaracino();
+      this.game.sfx.hit();
+    }
+    if (ev & EV_CHEER) {
+      this.rider.cheer();
+      w.cheerCrowd(0.6);
+    }
     const tip = a.tip && b.tip ? a.tip.clone().lerp(b.tip, f) : b.tip;
     this.rider.aimLanceAt(tip);
     this.placeRider(dt * this.replaySpeed(pb.t));
     this.updateReplayCamera(dt);
-    if (pb.done) this.endReplay();
+    if (pb.t >= c.to || pb.done) {
+      if (this.clipIdx + 1 < this.clips.length) this.startClip(this.clipIdx + 1);
+      else this.endReplay();
+    }
   }
 
   private camHeading = 0;
@@ -1042,18 +1173,25 @@ export class RunScene implements Scene {
     const fz = Math.sin(p.h);
     const rx = -fz; // destra del cavaliere
     const rz = fx;
-    const disk = this.game.world.saracinoDisk.getWorldPosition(new THREE.Vector3());
+    const clip = this.clips[this.clipIdx];
+    const isRing = clip.kind === 'ring';
+    const disk = (isRing ? this.game.world.rings[clip.ring] : this.game.world.saracinoDisk).getWorldPosition(new THREE.Vector3());
+    if (isRing) disk.y = Math.max(disk.y, 2.0);
     const pos = new THREE.Vector3();
     const look = new THREE.Vector3();
     let fov = 45;
-    const h = trackPos(this.sAt(this.targets[0].d), 0).h;
+    const tg = this.targets.find((t) => (isRing ? t.kind === 'ring' && t.ring === clip.ring : t.kind === 'saracino')) ?? this.targets[0];
+    const h = trackPos(this.sAt(tg.d), 0).h;
     const hx = Math.cos(h);
     const hz = Math.sin(h);
     // lato del Saracino rispetto alla corsa (+1 a destra del cavaliere)
     const sside = Math.sign((disk.x - p.x) * rx + (disk.z - p.z) * rz) || -1;
     if (this.replayPass === 1 && pb.t < this.replayHit + 0.4) {
       // dal bersaglio: dietro il disco, si vede il cavaliere arrivare con la lancia puntata
-      pos.set(disk.x + hx * 3.4 + -hz * sside * 0.9, disk.y + 0.25, disk.z + hz * 3.4 + hx * sside * 0.9);
+      // per gli anelli più lontano e più di lato: il palo dell'anello non deve coprire la vista
+      const ahead = isRing ? 6.5 : 3.4;
+      const lat = isRing ? 2.2 : 0.9;
+      pos.set(disk.x + hx * ahead + -hz * sside * lat, disk.y + (isRing ? 0.1 : 0.25), disk.z + hz * ahead + hx * sside * lat);
       look.set(p.x * 0.7 + disk.x * 0.3, 1.9, p.z * 0.7 + disk.z * 0.3);
       fov = 40;
     } else if (this.replayPass === 2 && pb.t < this.replayHit + 0.4) {
@@ -1064,8 +1202,9 @@ export class RunScene implements Scene {
     } else if (pb.t < this.replayHit - 0.2) {
       // regia televisiva: telecamera fissa in tribuna, dalla parte opposta al Saracino, con il teleobiettivo che segue il cavallo
       const out = -sside; // lato opposto al Saracino rispetto alla corsa (destra del cavaliere = (−hz, hx))
-      const dist = RAIL_OUT - R + 12; // oltre la staccionata, sui gradoni
-      pos.set(disk.x - hx * 6 - hz * out * dist, 7.5, disk.z - hz * 6 + hx * out * dist);
+      // Saracino: oltre la staccionata, sui gradoni. Anelli: dentro il campo, più bassa (in tribuna ci sono gli striscioni)
+      const dist = isRing ? 10 : RAIL_OUT - R + 12;
+      pos.set(disk.x - hx * 6 - hz * out * dist, isRing ? 3.4 : 7.5, disk.z - hz * 6 + hx * out * dist);
       look.set(p.x + fx * 1.5, 1.6, p.z + fz * 1.5);
       fov = 26;
     } else if (pb.t < this.replayHit + 0.12) {
@@ -1073,6 +1212,11 @@ export class RunScene implements Scene {
       pos.set(disk.x + hx * 2.4 - hz * 1.1, disk.y + 0.35, disk.z + hz * 2.4 + hx * 1.1);
       look.set(disk.x - hx * 0.6, disk.y - 0.05, disk.z - hz * 0.6);
       fov = 38;
+    } else if (isRing) {
+      // dopo l'anello: di fianco al cavaliere che si allontana con l'anello sulla lancia
+      pos.set(p.x + rx * sside * 4.5 - fx * 2, 2.4, p.z + rz * sside * 4.5 - fz * 2);
+      look.set(p.x + fx * 1.2, 2.0, p.z + fz * 1.2);
+      fov = 42;
     } else {
       // il Saracino che gira, dall'alto
       const a = this.replayT * 0.5;
@@ -1095,23 +1239,52 @@ export class RunScene implements Scene {
   }
 
   private endReplay(): void {
+    const w = this.game.world;
     // se il replay è stato saltato, le bandierine tornano giù
-    for (const f of this.rec.frames) for (const [i, dx, dz] of f.flags ?? []) this.game.world.flagKnock('track', i, dx, dz);
+    for (const f of this.rec.frames) for (const [i, dx, dz] of f.flags ?? []) w.flagKnock('track', i, dx, dz);
     if (this.replaySaved) {
       Object.assign(this, this.replaySaved);
       this.replaySaved = null;
     }
+    // anelli come a fine corsa: quelli presi sulla lancia, quelli caduti a terra, gli altri appesi
+    if (this.kind === 'anelli') {
+      w.resetRings();
+      this.rider.clearThreaded();
+      this.rings.forEach((taken, i) => {
+        if (taken) {
+          const c = w.takeRing(i);
+          if (c) this.rider.threadRing(c.mesh, c.r, true);
+        }
+      });
+      this.replaySaved2?.ringVis.forEach((v, i) => (w.rings[i].visible = v));
+    }
+    this.replaySaved2 = null;
     this.rider.aimLanceAt(null);
-    this.game.world.showSaracinoMark(true);
-    this.phase = 'disk';
     this.camInit = false;
-    this.diskButtons = [
-      { x: W / 2 - 230, y: 452, w: 210, h: 46, label: 'Rivedi', onClick: () => this.startReplay() },
-      { x: W / 2 + 20, y: 452, w: 210, h: 46, label: 'Continua', primary: true, onClick: () => (this.phase = 'done') },
-    ];
+    if (this.kind === 'saracino') {
+      w.showSaracinoMark(true);
+      this.phase = 'disk';
+      this.diskButtons = [
+        { x: W / 2 - 230, y: 452, w: 210, h: 46, label: 'Rivedi', onClick: () => this.startReplay() },
+        { x: W / 2 + 20, y: 452, w: 210, h: 46, label: 'Continua', primary: true, onClick: () => (this.phase = 'done') },
+      ];
+    } else {
+      this.phase = 'done';
+      this.doneT = 99;
+      this.autoT = 0;
+      // si può rivedere dalla schermata del risultato
+      if (this.buttons[0] && !this.buttons[1]) {
+        this.buttons[0].x = W / 2 + 10;
+        this.buttons.push({ x: W / 2 - 230, y: this.buttons[0].y, w: 220, h: this.buttons[0].h, label: 'Rivedi', onClick: () => this.startReplay() });
+      }
+    }
   }
 
   private diskButtons: Button[] = [];
+  /** Il replay deve ancora partire: niente schermata del risultato. */
+  private get replayPending(): boolean {
+    return this.replayWanted && !this.replayed;
+  }
   private autoT = 0; // si continua da soli dopo qualche secondo
   private queuedShot = 0; // colpo chiesto un attimo prima della zona verde: parte appena ci si entra
 
@@ -1126,7 +1299,7 @@ export class RunScene implements Scene {
       return;
     }
     if (this.phase === 'done' && this.fallen && this.doneT < 5) return;
-    if (this.phase === 'disk' || (this.phase === 'done' && (this.replayed || !this.sarHit))) {
+    if (this.phase === 'disk' || (this.phase === 'done' && !this.replayPending)) {
       pressButtons(this.phase === 'disk' ? this.diskButtons : this.buttons, x, y);
       return;
     }
@@ -1188,7 +1361,7 @@ export class RunScene implements Scene {
     if (this.phase !== 'done') drawTouchControls(g, this.phase === 'aim' && !!this.aim && !this.aim.resolved, false, !!this.aim?.feel.calmNow);
     // dopo una caduta si lascia vedere la scena per un paio di secondi prima del verdetto
     const wait = this.fallen && this.doneT < 5;
-    if (this.phase === 'done' && this.result && (this.replayed || !this.sarHit) && !wait) {
+    if (this.phase === 'done' && this.result && !this.replayPending && !wait) {
       if (!this.game.paused) this.autoT += 1 / 60;
       const left = Math.ceil(8 - this.autoT);
       if (this.buttons[0]) this.buttons[0].label = left > 0 ? `Continua (${left})` : 'Continua';
@@ -1202,18 +1375,22 @@ export class RunScene implements Scene {
   }
 
   private drawReplay(g: CanvasRenderingContext2D): void {
-    // bande nere da cinema e scritta REPLAY
-    g.fillStyle = '#000';
-    fascia(g, 0, 44);
-    g.fillRect(0, H - 44, W, 44);
-    g.fillStyle = Math.sin(this.replayT * 6) > 0 ? '#e53935' : '#7a1010';
-    g.beginPath();
-    g.arc(30, 22, 8, 0, Math.PI * 2);
-    g.fill();
-    text(g, `REPLAY · il colpo al Saracino · ${['dalla tribuna', 'dal bersaglio', "dall'alto"][this.replayPass]}`, 48, 29, 20, { color: '#fff', weight: 'bold', font: SANS });
-    text(g, input.touchUI ? 'Tocca per saltare' : hint('Clic o SPAZIO per saltare', '✕ per saltare'), W - 16, H - 16, 15, { color: '#cbb994', align: 'right', font: SANS });
-    const slow = this.replaySpeed(this.replay!.t) < 0.2;
-    if (slow) text(g, 'RALLENTATORE', W / 2, H - 16, 18, { color: COL.gold, align: 'center', weight: 'bold', font: SANS });
+    const c = this.clips[this.clipIdx];
+    const pb = this.replay!;
+    const views = c.kind === 'ring' ? ['dalla tribuna', "dall'anello", "dall'alto"] : ['dalla tribuna', 'dal bersaglio', "dall'alto"];
+    const title = c.kind === 'ring' ? `Anello da ${RING_SPECS[c.ring].diamCm} cm` : 'Il colpo al Saracino';
+    const footer = c.kind === 'ring' ? `+${RING_SPECS[c.ring].points} punti` : this.sarPoints ? `${this.sarPoints} punti` : 'Disco mancato';
+    const span = Math.max(0.01, c.to - c.from);
+    drawReplayCard(g, {
+      title,
+      view: views[this.replayPass],
+      footer: pb.t > c.hit ? footer : undefined,
+      index: this.clipIdx,
+      count: this.clips.length,
+      progress: (this.replayPass + Math.max(0, Math.min(1, (pb.t - c.from) / span))) / c.passes,
+      slow: this.replaySpeed(pb.t) < 0.2,
+      t: this.replayT,
+    });
   }
 
   /** Il disco ingrandito con il segno del colpo. */
